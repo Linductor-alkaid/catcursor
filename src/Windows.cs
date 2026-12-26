@@ -1,0 +1,127 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+internal static class Win
+{
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h,int color,byte alpha,int flags);
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h,int id,int modifiers,int key);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h,int id);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point pt);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point pt);
+    [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CursorState cursor);
+    [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr window,bool enabled);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CursorState { public int size,flags; public IntPtr cursor; public Point position; }
+
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string name,string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h,int index,int value);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out NativeRect rect);
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect {public int left,top,right,bottom;}
+
+    // A composition WebView can create its own layered popup at the bottom
+    // of the z-order, above Progman. It is separate from the visible Surface.
+    // Match only our browser's desktop-sized proxy, never the preview or
+    // another app's WebView. Recheck when the controller is shown/recreated.
+    public static void PassThroughProxy(uint browser,Rectangle area)
+    {
+        const int ExStyle=-20, layeredTool=0x08080080, transparent=0x20;
+        if(browser==0)return;
+        IntPtr w=IntPtr.Zero;
+        while((w=FindWindowEx(IntPtr.Zero,w,"Chrome_WidgetWin_1",null))!=IntPtr.Zero){
+            uint pid;
+            GetWindowThreadProcessId(w,out pid);
+            if(pid!=browser)continue;
+            int style=GetWindowLong(w,ExStyle);
+            if((style&layeredTool)!=layeredTool || (style&transparent)!=0)continue;
+            NativeRect r;
+            if(!GetWindowRect(w,out r)||Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom)!=area)continue;
+            SetWindowLong(w,ExStyle,style|transparent);
+        }
+    }
+
+    public static void MaintainOverlay(IntPtr surface,uint browser,Rectangle bounds)
+    {
+        PassThroughProxy(browser,bounds);
+        if((GetWindowLong(surface,-20)&8)==0)
+            SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
+    }
+
+    // Only the first entries of each DirectComposition vtable are needed.
+    [ComImport,Guid("C37EA93A-E7AA-450D-B16F-9746CB0407F3"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface Device {
+        void Commit();
+        void WaitForCommitCompletion();
+        void GetFrameStatistics(IntPtr stats);
+        void CreateTargetForHwnd(IntPtr hwnd,[MarshalAs(UnmanagedType.Bool)] bool top,out Target target);
+        void CreateVisual([MarshalAs(UnmanagedType.IUnknown)] out object visual);
+    }
+    [ComImport,Guid("EACDD04C-117E-4E17-88F4-D1B12B0E3D89"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface Target { void SetRoot([MarshalAs(UnmanagedType.IUnknown)] object root); }
+    [DllImport("dcomp.dll",PreserveSig=false)]
+    public static extern void DCompositionCreateDevice(IntPtr dxgi,ref Guid iid,out Device device);
+}
+
+internal sealed class Surface : Form
+{
+    Win.Device device;
+    Win.Target target;
+    public object Visual;
+    public Action Toggle;
+    public Action<IntPtr> RawMouse;
+    public Action Resized;
+    public Surface()
+    {
+        Text="Cat Cursor · Desktop";
+        FormBorderStyle=FormBorderStyle.None;
+        StartPosition=FormStartPosition.Manual;
+        AutoScaleMode=AutoScaleMode.None;
+        ShowInTaskbar=false;
+        TopMost=true;
+        Bounds=SystemInformation.VirtualScreen;
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams {
+        get {
+            CreateParams p=base.CreateParams;
+            // Transparent, non-activating tool window without an opaque GDI surface.
+            p.ExStyle |= 0x08000000 | 0x00200000 | 0x80000 | 0x80 | 0x20;
+            return p;
+        }
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) {}
+    protected override void WndProc(ref Message m)
+    {
+        if(m.Msg==0xff && RawMouse!=null)RawMouse(m.LParam);
+        if(m.Msg==0x21){m.Result=(IntPtr)3;return;}
+        if(m.Msg==0x84) { m.Result=new IntPtr(-1); return; }
+        if(m.Msg==0x312 && Toggle!=null) { Toggle();return; }
+        base.WndProc(ref m);
+        if((m.Msg==0x7e || m.Msg==0x2e0) && Resized!=null) BeginInvoke(Resized);
+    }
+    public void Attach()
+    {
+        Win.SetLayeredWindowAttributes(Handle,0,255,2);
+        var guid=typeof(Win.Device).GUID;
+        Win.DCompositionCreateDevice(IntPtr.Zero,ref guid,out device);
+        device.CreateTargetForHwnd(Handle,true,out target);
+        device.CreateVisual(out Visual);
+        target.SetRoot(Visual);
+    }
+    public void Commit() {device.Commit();}
+    public void Release()
+    {
+        if(Visual!=null) Marshal.ReleaseComObject(Visual);
+        if(target!=null) Marshal.ReleaseComObject(target);
+        if(device!=null) Marshal.ReleaseComObject(device);
+    }
+}

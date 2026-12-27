@@ -353,9 +353,13 @@ internal sealed class Program : ApplicationContext
             });
         }
         var views=menu.Group("试玩与图鉴","grid",null);
-        views.Entry("试玩原版","",()=>Open("#play"));
+        views.Entry("离线试玩","",()=>Open("#play"));
         views.Entry("动作图鉴","",()=>Open("#sheet"));
         views.Entry("方形视图与骨骼","",()=>Open("#x-mechanism"));
+        views.Entry("支持原版 · 打开官网","",()=>{
+            try {Process.Start(new ProcessStartInfo("https://cat-cursor-xi.vercel.app/"){UseShellExecute=true});}
+            catch(System.ComponentModel.Win32Exception ex){MessageBox.Show(ex.Message,"Cat Cursor");}
+        });
         menu.Divide();
         var pause=menu.Entry("暂停跟随","pause",Toggle);
         pause.Hint=()=>hotkey?"Ctrl + Alt + F8":"";
@@ -379,7 +383,7 @@ internal sealed class Program : ApplicationContext
                 return;
             }
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;
-            var form=preview=new Form {Text="Cat Cursor  ·  Bitan Paul",Icon=icon,BackColor=Color.FromArgb(234,234,234),
+            var form=preview=new Form {Text="Cat Cursor  ·  非官方桌面复刻",Icon=icon,BackColor=Color.FromArgb(234,234,234),
                 StartPosition=FormStartPosition.Manual,MinimumSize=new Size(540,440),
                 Size=new Size(Math.Min(area.Width,1320),Math.Min(area.Height,860))};
             form.Location=new Point(area.X+(area.Width-form.Width)/2,area.Y+(area.Height-form.Height)/2);

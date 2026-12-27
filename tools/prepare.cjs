@@ -1,5 +1,5 @@
-const fs = require("node:fs");
-const crypto = require("node:crypto");
+const fs = require("fs");
+const crypto = require("crypto");
 const out = "dist/web/";
 fs.mkdirSync(out, {recursive: true});
 function snapshot(name, digest) {
@@ -42,3 +42,8 @@ for (const name of fs.readdirSync("web")) fs.copyFileSync("web/"+name,out+name);
 fs.writeFileSync(out + "app.js", js);
 fs.writeFileSync(out + "index.html", html);
 
+// The ICO holds PNG frames. GTK's ICO loader cannot read compressed frames.
+const ico = fs.readFileSync("src/cat.ico");
+const frame = 6 + 16 * (ico.readUInt16LE(4) - 1);
+const offset = ico.readUInt32LE(frame + 12);
+fs.writeFileSync(out + "cat.png", ico.slice(offset, offset + ico.readUInt32LE(frame + 8)));

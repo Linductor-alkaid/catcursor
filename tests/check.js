@@ -60,8 +60,11 @@
     await wait(2300);
   }
   await shake(48,165);check(seen.has('purr360'),'gentle');
+  for(const name of ['sleep','wake','wakeUp'])seen.delete(name);
   await shake(210,68);check(seen.has('spinFall'),'hard');
-  await wait(5300);check(seen.has('sleep'),'sleep');
+  // Software compositors can drop frames; wait for the state rather than a fixed frame budget.
+  for(let i=0;i<100 && !seen.has('sleep');i++)await wait(100);
+  check(seen.has('sleep'),'sleep');
   send('move 120 200 -1 0 0');await wait(650);check(seen.has('wake')||seen.has('wakeUp'),'wake');
   send('settings black 1');await wait(1300);
   const sounds=window.testApi.audio();

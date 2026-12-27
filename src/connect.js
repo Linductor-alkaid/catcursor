@@ -2,7 +2,7 @@
   let lastBall = "", heartbeat = 0;
   const emit = Host.send;
   let areas=[], pulse=0;
-  // The physics model stores ground depth, while Windows uses screen pixels.
+  // The physics model stores ground depth, while the host uses screen pixels.
   function translateBall(dx,dy) {
     const b=oA.b, dz=dy/VA;
     b.x+=dx; b.z+=dz;
@@ -48,7 +48,9 @@
     iq.lineWidth=2.5;iq.strokeStyle="#e39d12";iq.stroke();iq.restore();
     t.push([x-r-5,y-r-5,x+r+5,y+r+5]);
   }
-  const postSettings = () => emit("settings " + CatRig.coat + " " + (UA("sound").getAttribute("aria-pressed")==="true"?1:0));
+  // Settings applied by the host also dispatch clicks; never echo partial state.
+  let applyingSettings = false;
+  const postSettings = () => !applyingSettings && emit("settings " + CatRig.coat + " " + (UA("sound").getAttribute("aria-pressed")==="true"?1:0));
   for (const id of ["cats","sound"]) UA(id).addEventListener("click", postSettings);
 
   // Draw the same pose to an actual Windows cursor only over shell flyouts.
@@ -121,9 +123,11 @@
         _(M.level); hA(); cA.meow(+val);
         break;
       case "settings":
-        if (Object.hasOwn(CatRig.COATS,arg) && CatRig.coat!==arg)
+        applyingSettings = true;
+        if (Object.prototype.hasOwnProperty.call(CatRig.COATS,arg) && CatRig.coat!==arg)
           document.querySelector('[data-coat="'+arg+'"]').click();
         if ((UA("sound").getAttribute("aria-pressed")==="true") !== (val==="1")) UA("sound").click();
+        applyingSettings = false;
         MV.enable();
         break;
       case "size": Host.scale=+arg/100; y(); break;
@@ -146,6 +150,7 @@
         break;
     }
   }
+  if(window.webkit?.messageHandlers?.cat) Host.receive=handle;
   window.chrome?.webview?.addEventListener("message", e=>handle(e.data));
   if(Host.test) {
     window.testApi={handle,audio:MV.audio,controller:cA,ball:oA,actions:PA,clips:Kq, rig:CatRig,

@@ -18,3 +18,5 @@ if ($LASTEXITCODE) {throw 'Asset build failed'}
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /out:dist\CatCursor.exe /win32icon:src\cat.ico /reference:dist\Microsoft.Web.WebView2.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll src\*.cs
 if ($LASTEXITCODE) {throw 'C# compiler failed'}
 if (Test-Path README.md) {Copy-Item README.md dist}
+Copy-Item LICENSE dist -Force
+Copy-Item docs dist -Recurse -Force

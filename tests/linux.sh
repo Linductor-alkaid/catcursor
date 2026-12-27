@@ -1,0 +1,64 @@
+#!/bin/sh
+# Run against a private display, bus and config: never move the user's mouse.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+mkdir -p "$tmp/catcursor"
+printf 'black\n0\n1\n100\n1\n' >"$tmp/catcursor/settings.txt"
+dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' sh -eu <<'TEST'
+xcompmgr -n &
+compositor=$!
+trap 'kill "$compositor" 2>/dev/null || true' EXIT
+sleep 0.5
+app=./dist/catcursor
+"$app" --test
+"$app" &
+pid=$!
+trap 'kill "$pid" "$compositor" 2>/dev/null || true' EXIT
+sleep .4
+for i in $(seq 1 60); do
+    if "$app" --active; then break; fi
+    sleep .2
+done
+"$app" --active
+# In bare Xvfb, xdotool distinguishes the input-shaped popup from the root.
+window() { xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p'; }
+xdotool mousemove 240 240
+sleep .2
+background=$(window)
+"$app" --recall
+sleep .4
+xdotool mousemove 720 450
+sleep .2
+yarn=$(window)
+test "$yarn" != "$background"
+xdotool keydown ctrl
+sleep .2
+test "$(window)" = "$background"
+xdotool keyup ctrl
+sleep .2
+xdotool mousedown 1
+sleep .4
+xdotool mousemove 870 420
+sleep .5
+xdotool mouseup 1
+sleep .3
+test "$(window)" = "$yarn"
+xdotool mousemove 720 450
+test "$(window)" = "$background"
+xdotool key ctrl+shift+F8
+sleep .3
+status=0
+"$app" --active || status=$?
+test "$status" = 2
+"$app" --toggle
+sleep 1
+"$app" --active
+"$app" --exit
+wait "$pid"
+echo 'X11 input, drag, Ctrl bypass, hotkey and IPC passed'
+TEST

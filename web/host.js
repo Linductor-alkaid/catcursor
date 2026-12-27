@@ -9,7 +9,7 @@ const Host = {
 if (Host.desktop) document.documentElement.classList.add("desktop");
 window.addEventListener("error", e => Host.send("error " + e.message + " " + e.lineno + ":" + e.colno));
 window.addEventListener("unhandledrejection", e => Host.send("error " + String(e.reason)));
-// XInput2 supplies all desktop events, including hits on the input-shaped yarn.
+// XInput2 or GNOME Shell supplies desktop events, including hits on the yarn.
 // Do not also let WebKit deliver the same physical click to the controller.
 if (Host.desktop && window.webkit?.messageHandlers?.cat) {
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "wheel"])

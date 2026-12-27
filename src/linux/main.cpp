@@ -4,6 +4,7 @@
 #include <glib-unix.h>
 #include <X11/Xlib.h>
 #include <gdk/gdkx.h>
+#include <gdk/gdkwayland.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -18,10 +19,13 @@ const std::vector<string> coats{"black", "orange", "dog", "pug", "dachshund", "h
 const std::vector<string> sizes{"50", "75", "100", "125", "150", "200"};
 const std::vector<string> actions{"move",   "left", "right",  "both", "drag", "load",
                                   "scroll", "meow", "gentle", "hard", "rest"};
+constexpr char desktopId[] = "io.github.catcursor.Desktop";
+bool gnome;
 GtkApplication *app;
 GtkWidget *layer, *preview;
 WebKitWebView *web, *viewer;
 AppIndicator *tray;
+guint trayWatch;
 string site, coat = "black", size = "100", scene;
 int mode = 1, failure;
 bool sound = true, yarn = true, paused, online, attached, active, shown, viewerReady, testing;
@@ -378,9 +382,19 @@ void makeTray() {
 }
 
 void start() {
-    layer = gtk_window_new(GTK_WINDOW_POPUP);
+    layer = gtk_window_new(gnome ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP);
     auto *window = GTK_WINDOW(layer);
     gtk_window_set_title(window, "Cat Cursor · Desktop");
+    if (gnome) {
+        gtk_window_set_resizable(window, FALSE);
+        gtk_window_set_focus_on_map(window, FALSE);
+        g_signal_connect(layer, "delete-event",
+                         G_CALLBACK(+[](GtkWidget *, GdkEvent *, gpointer) -> gboolean {
+                             g_application_quit(G_APPLICATION(app));
+                             return TRUE;
+                         }),
+                         nullptr);
+    }
     gtk_window_set_accept_focus(window, FALSE);
     gtk_window_set_keep_above(window, TRUE);
     gtk_window_set_skip_taskbar_hint(window, TRUE);
@@ -409,7 +423,17 @@ void start() {
             },
             nullptr);
     } else {
-        makeTray();
+        // The indicator library's legacy XEmbed fallback has no Wayland window.
+        if (gnome) {
+            trayWatch = g_bus_watch_name(
+                G_BUS_TYPE_SESSION, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
+                [](GDBusConnection *, const gchar *, const gchar *, gpointer) {
+                    if (!tray) makeTray();
+                },
+                nullptr, nullptr, nullptr);
+        } else {
+            makeTray();
+        }
         desktop::watchVolume([](const string &cmd) {
             if (active) send(cmd);
         });
@@ -423,7 +447,7 @@ void start() {
         g_timeout_add_seconds(
             1,
             [](gpointer) -> gboolean {
-                if (shown) gdk_window_raise(gtk_widget_get_window(layer));
+                if (shown && !gnome) gdk_window_raise(gtk_widget_get_window(layer));
                 return G_SOURCE_CONTINUE;
             },
             nullptr);
@@ -461,6 +485,10 @@ int command(GApplication *application, GApplicationCommandLine *line, gpointer) 
         if (!testing) load();
         auto *screen = gdk_screen_get_default();
         if (arg != "--play" && arg != "--sheet" && arg != "--bones") {
+            if (gnome && GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default())) {
+                start();
+                return failure;
+            }
             if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) &&
                 g_strcmp0(g_getenv("XDG_SESSION_TYPE"), "wayland") && gdk_screen_is_composited(screen) &&
                 gdk_screen_get_rgba_visual(screen)) {
@@ -471,8 +499,8 @@ int command(GApplication *application, GApplicationCommandLine *line, gpointer) 
                 fail("Test requires composited X11");
                 return 1;
             }
-            g_application_command_line_printerr(
-                line, "Desktop mode requires Xorg and compositing. Opening Playground instead.\n");
+            g_application_command_line_printerr(line, "Desktop mode requires the Cat Cursor GNOME extension "
+                                                      "or composited X11. Opening Playground instead.\n");
         }
     }
     openView(arg == "--sheet" ? "#sheet" : arg == "--bones" ? "#x-mechanism" : "#play");
@@ -491,18 +519,45 @@ int main(int argc, char **argv) {
         g_print("catcursor [--play|--sheet|--bones|--toggle|--recall|--active|--exit|--test]\n");
         return argc == 2 && string(argv[1]) == "--help" ? 0 : 1;
     }
+    // Ask the extension before acquiring the GtkApplication name. Its child
+    // owns the private Wayland connection and handles subsequent CLI commands.
+    gnome = g_strcmp0(g_getenv("CATCURSOR_GNOME"), "1") == 0 && g_getenv("WAYLAND_SOCKET");
+    const bool control = argc == 2 && contains({"--active", "--toggle", "--exit", "--recall"}, argv[1]);
+    if (control || (argc == 1 && !gnome && g_getenv("WAYLAND_DISPLAY"))) {
+        g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+        // A status probe during startup must not become the primary instance.
+        gboolean owned = FALSE;
+        if (bus) {
+            g_autoptr(GVariant) owner = g_dbus_connection_call_sync(
+                bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                g_variant_new("(s)", desktopId), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr,
+                nullptr);
+            if (owner) g_variant_get(owner, "(b)", &owned);
+        }
+        if (control && !owned) return 1;
+        if (bus && !owned) {
+            g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+                bus, "org.gnome.Shell", "/org/gnome/Shell/Extensions/CatCursor",
+                "org.gnome.Shell.Extensions.CatCursor", "Launch", nullptr, G_VARIANT_TYPE("(b)"),
+                G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr, nullptr);
+            gboolean launched = FALSE;
+            if (reply) g_variant_get(reply, "(b)", &launched);
+            if (launched) return 0;
+        }
+    }
     testing = argc == 2 && string(argv[1]) == "--test";
     XInitThreads();
     g_set_application_name("Cat Cursor");
     g_autofree char *uri = g_filename_to_uri((root / "web/index.html").c_str(), nullptr, nullptr);
     site = uri;
-    app = gtk_application_new(testing ? "io.github.catcursor.Test" : "io.github.catcursor.Desktop",
+    app = gtk_application_new(testing ? "io.github.catcursor.Test" : desktopId,
                               G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app, "command-line", G_CALLBACK(command), nullptr);
     g_unix_signal_add(SIGTERM, quit, nullptr);
     g_unix_signal_add(SIGINT, quit, nullptr);
     int code = g_application_run(G_APPLICATION(app), argc, argv);
     if (layer) desktop::stop();
+    if (trayWatch) g_bus_unwatch_name(trayWatch);
     if (tray) g_object_unref(tray);
     g_object_unref(app);
     return failure ? failure : code;

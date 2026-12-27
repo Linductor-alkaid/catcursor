@@ -1,5 +1,7 @@
 #include "desktop.h"
 #include <gdk/gdkx.h>
+#include <gdk/gdkwayland.h>
+#include <unistd.h>
 #include <X11/Xatom.h>
 #include <X11/extensions/XInput2.h>
 #include <X11/extensions/Xfixes.h>
@@ -13,12 +15,15 @@ static GtkWidget *layer;
 static Display *display;
 static Window root;
 static int xi, fixes, hotkey, buttons, x, y, scale;
-static bool enabled, ctrl, busy, arrow = true, aim, onDesktop;
+static bool wayland, enabled, ctrl, busy, arrow = true, aim, onDesktop;
 static Window lastWindow = ~0UL;
 static Send send;
 static void (*toggle)();
 static std::vector<int> yarn;
-static std::vector<GdkRectangle> work;
+static std::vector<GdkRectangle> work, shellWork;
+static guint shellSource;
+static int shellWidth, shellHeight;
+static bool pendingPlace, pendingFlash;
 static std::atomic<gint64> lease{0};
 static std::thread guard;
 
@@ -88,14 +93,20 @@ void resize() {
     std::ostringstream areas;
     areas << "areas";
     work.clear();
-    int width = 0, height = 0;
-    for (int i = 0; i < gdk_display_get_n_monitors(gdk); ++i) {
-        auto *monitor = gdk_display_get_monitor(gdk, i);
-        GdkRectangle r;
-        gdk_monitor_get_geometry(monitor, &r);
-        width = std::max(width, r.x + r.width);
-        height = std::max(height, r.y + r.height);
-        gdk_monitor_get_workarea(monitor, &r);
+    int width = shellWidth, height = shellHeight;
+    auto monitors = shellWork;
+    if (monitors.empty()) {
+        for (int i = 0; i < gdk_display_get_n_monitors(gdk); ++i) {
+            auto *monitor = gdk_display_get_monitor(gdk, i);
+            GdkRectangle r;
+            gdk_monitor_get_geometry(monitor, &r);
+            width = std::max(width, r.x + r.width);
+            height = std::max(height, r.y + r.height);
+            gdk_monitor_get_workarea(monitor, &r);
+            monitors.push_back(r);
+        }
+    }
+    for (auto r : monitors) {
         r.x *= scale;
         r.y *= scale;
         r.width *= scale;
@@ -104,20 +115,30 @@ void resize() {
         areas << ' ' << r.x << ' ' << r.y << ' ' << r.x + r.width << ' ' << r.y + r.height;
     }
     if (work.empty()) return;
-    gtk_window_move(GTK_WINDOW(layer), 0, 0);
-    gtk_window_resize(GTK_WINDOW(layer), width, height);
+    if (wayland) {
+        gtk_widget_set_size_request(layer, width, height);
+    } else {
+        gtk_window_move(GTK_WINDOW(layer), 0, 0);
+        gtk_window_resize(GTK_WINDOW(layer), width, height);
+    }
     send(areas.str());
     applyShape();
 }
 
 void place(bool flash) {
     if (work.empty()) return;
-    // Recall also works while paused, when the last tracked position is stale.
+    // Shell stops sampling during pause. Wait for the first fresh position
+    // instead of recalling to a stale monitor (also applies at startup).
+    if (wayland && !enabled) {
+        pendingPlace = true;
+        pendingFlash = flash;
+        return;
+    }
     Window a, b;
     int u, v;
     unsigned state;
-    int px, py;
-    XQueryPointer(display, root, &a, &b, &px, &py, &u, &v, &state);
+    int px = x, py = y;
+    if (!wayland) XQueryPointer(display, root, &a, &b, &px, &py, &u, &v, &state);
     auto r = work.front();
     for (auto area : work)
         if (px >= area.x && px < area.x + area.width && py >= area.y && py < area.y + area.height) r = area;
@@ -172,7 +193,7 @@ static bool sample(bool force = false) {
 }
 
 static void click(int button, bool down) {
-    if (!sample()) return;
+    if (!wayland && !sample()) return;
     if (button >= 1 && button <= 3) {
         const int bits[] = {0, 1, 4, 2};
         if (down)
@@ -186,7 +207,74 @@ static void click(int button, bool down) {
     }
 }
 
+// Only the Shell-launched child receives this pipe. Parse numeric fields here;
+// never pass an arbitrary input line to the WebKit JavaScript bridge.
+static void shellEvent(const char *line) {
+    std::istringstream fields(line);
+    string verb;
+    fields >> verb;
+    int a, b, control;
+    if (verb == "layout" && fields >> a >> b && a > 0 && b > 0) {
+        shellWidth = a;
+        shellHeight = b;
+        shellWork.clear();
+        GdkRectangle r;
+        while (fields >> r.x >> r.y >> r.width >> r.height)
+            shellWork.push_back(r);
+        resize();
+    } else if (verb == "toggle") {
+        toggle();
+    } else if (verb == "move" && fields >> a >> b >> control) {
+        int desktop;
+        if (fields >> desktop) onDesktop = desktop;
+        x = a * scale;
+        y = b * scale;
+        if (ctrl != bool(control)) {
+            ctrl = control;
+            applyShape();
+        }
+        if (enabled && pendingPlace) {
+            pendingPlace = false;
+            place(pendingFlash);
+        }
+        if (enabled) pointer("move", -1);
+    } else if (enabled && verb == "button" && fields >> a >> b && a >= 1 && a <= 3) {
+        click(a, b);
+    } else if (enabled && verb == "wheel" && !ctrl && fields >> a >> b) {
+        send("wheel " + to_string(a) + " " + to_string(b));
+    } else if (verb == "cancel") {
+        buttons = 0;
+        send("cancel 0 0 0 0 0");
+    }
+}
+
+static gboolean shellInput(GIOChannel *in, GIOCondition, gpointer) {
+    for (;;) {
+        g_autofree char *line = nullptr;
+        auto status = g_io_channel_read_line(in, &line, nullptr, nullptr, nullptr);
+        if (status == G_IO_STATUS_AGAIN) return G_SOURCE_CONTINUE;
+        if (status != G_IO_STATUS_NORMAL) {
+            shellSource = 0;
+            g_application_quit(g_application_get_default());
+            return G_SOURCE_REMOVE;
+        }
+        shellEvent(line);
+    }
+}
+
 void tick(bool active, int mode) {
+    if (wayland) {
+        static int last = -2;
+        static gint64 next;
+        auto now = g_get_monotonic_time();
+        int state = active ? mode : -1;
+        if (last != state || now >= next) {
+            g_print("mode %d\n", state);
+            fflush(stdout);
+            last = state;
+            next = now + 300000;
+        }
+    }
     bool changed = active != enabled;
     enabled = active;
     if (changed) {
@@ -199,7 +287,11 @@ void tick(bool active, int mode) {
         if (changed) applyShape();
         return;
     }
-    if (!sample(changed)) {
+    if (wayland && changed) {
+        applyShape();
+        pointer("move", -1);
+    }
+    if (!wayland && !sample(changed)) {
         lease = 0;
         return;
     }
@@ -232,6 +324,17 @@ bool start(GtkWidget *window, Send output, void (*pause)()) {
     send = output;
     toggle = pause;
     auto *gdk = gtk_widget_get_display(layer);
+    wayland = GDK_IS_WAYLAND_DISPLAY(gdk);
+    if (wayland) {
+        auto *input = g_io_channel_unix_new(STDIN_FILENO);
+        g_io_channel_set_flags(input, G_IO_FLAG_NONBLOCK, nullptr);
+        shellSource = g_io_add_watch(input, GIOCondition(G_IO_IN | G_IO_HUP | G_IO_ERR), shellInput, nullptr);
+        g_io_channel_unref(input);
+        g_signal_connect(layer, "notify::scale-factor",
+                         G_CALLBACK(+[](GtkWidget *, GParamSpec *, gpointer) { resize(); }), nullptr);
+        resize();
+        return true;
+    }
     display = GDK_DISPLAY_XDISPLAY(gdk);
     root = DefaultRootWindow(display);
     resize();
@@ -263,6 +366,7 @@ bool start(GtkWidget *window, Send output, void (*pause)()) {
 }
 
 void stop() {
+    if (shellSource) g_source_remove(shellSource);
     lease = -1;
     if (guard.joinable()) {
         guard.join();

@@ -136,6 +136,14 @@ ls -lh dist/*.deb
 
 首次构建会从 NuGet 下载固定版本的 WebView2 SDK 并校验 SHA-256。已有本地构建时，保留 `dist` 中的 DLL 和 `web` 文件夹，双击 `CatCursor.exe` 即可。右键通知区的黑猫图标打开设置，双击打开试玩。图标可能收在「显示隐藏的图标」中。
 
+**一键安装包：** 已有 `dist` 构建时运行：
+
+```powershell
+.\packaging\windows\build-setup.ps1
+```
+
+会在 `dist` 生成单文件 `CatCursor-Setup-0.3.1.exe`，安装到 `%LOCALAPPDATA%\Programs\CatCursor`，创建桌面与开始菜单快捷方式，并在「设置 → 应用」中注册卸载项。推送 `v*` 标签时，GitHub Actions 的 `Build installers` 工作流会自动构建 Windows 安装包和 Ubuntu 22.04 / 24.04 的 `.deb`，并发布到 Release；也可以在 Actions 页面手动触发并下载构建产物（仅供个人学习使用，请勿传播）。
+
 <a id="controls"></a>
 ## 在桌面上玩
 

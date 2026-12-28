@@ -52,7 +52,35 @@ internal static class Win
     public static void MaintainOverlay(IntPtr surface,uint browser,Rectangle bounds)
     {
         PassThroughProxy(browser,bounds);
-        if((GetWindowLong(surface,-20)&8)==0)
+        AssertTopmost(surface,browser);
+    }
+
+    // A newly shown topmost window (toasts, taskbar thumbnails, tooltips)
+    // joins the top of the topmost band, above our overlay, while our window
+    // keeps WS_EX_TOPMOST. Walk the z-order above the surface and re-raise it
+    // when another app's visible topmost window slipped on top. Windows of
+    // this process (yarn target) and the WebView browser are ignored, and
+    // higher-band shell surfaces (Start, Quick Settings) stay above by design.
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    static bool CoveredByTopmost(IntPtr surface,uint browser)
+    {
+        uint self;
+        GetWindowThreadProcessId(surface,out self);
+        for(IntPtr w=GetWindow(surface,3);w!=IntPtr.Zero;w=GetWindow(w,3)) {
+            if(!IsWindowVisible(w))continue;
+            int style=GetWindowLong(w,-20);
+            if((style&8)==0)break; // visible normal window: topmost band ends here
+            uint pid;
+            GetWindowThreadProcessId(w,out pid);
+            if(pid==self || (browser!=0 && pid==browser))continue;
+            return true;
+        }
+        return false;
+    }
+    public static void AssertTopmost(IntPtr surface,uint browser)
+    {
+        if((GetWindowLong(surface,-20)&8)==0 || CoveredByTopmost(surface,browser))
             SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
     }
 

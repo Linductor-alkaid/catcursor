@@ -295,6 +295,7 @@ internal sealed class Program : ApplicationContext
     {
         if(test||!online||disposed)return;
         if(shown && frames%60==0)Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
+        else if(shown && frames%6==0)Win.AssertTopmost(surface.Handle,browserPid);
         if(++frames%5==1) {
             if(signals["exit"].WaitOne(0)){ExitThread();return;}
             if(signals["toggle"].WaitOne(0))Toggle();

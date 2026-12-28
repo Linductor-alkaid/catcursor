@@ -38,7 +38,8 @@ internal sealed class Input : IDisposable
         GetClassName(root,name,name.Capacity);
         switch(name.ToString()) {
             case "Shell_TrayWnd": case "Shell_SecondaryTrayWnd":
-            case "NotifyIconOverflowWindow": case "XamlExplorerHostIslandWindow": return shellRoot=true;
+            case "NotifyIconOverflowWindow": case "XamlExplorerHostIslandWindow":
+            case "TaskListThumbnailWnd": return shellRoot=true;
             case "Progman": case "WorkerW": OnDesktop=desktopRoot=true;return shellRoot=false;
             case "ControlCenterWindow": case "ControlCenterWindowClass":
             case "TopLevelWindowForOverflowXamlIsland": return shellRoot=true;

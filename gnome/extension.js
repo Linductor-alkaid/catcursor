@@ -14,7 +14,8 @@ const api = `<node><interface name="org.gnome.Shell.Extensions.CatCursor">
 
 export default class CatCursor extends Extension {
     enable() {
-        if (!Meta.is_wayland_compositor()) return;
+        // Shell 50 is Wayland-only and no longer exports this predicate.
+        if (Meta.is_wayland_compositor && !Meta.is_wayland_compositor()) return;
         this._bus = Gio.DBusExportedObject.wrapJSObject(api, this);
         this._bus.export(Gio.DBus.session, '/org/gnome/Shell/Extensions/CatCursor');
     }
@@ -34,8 +35,14 @@ export default class CatCursor extends Extension {
         launcher.setenv('GDK_BACKEND', 'wayland', true);
         launcher.setenv('CATCURSOR_GNOME', '1', true);
         try {
-            this._client = Meta.WaylandClient.new(global.context, launcher);
-            this._process = this._client.spawnv(global.display, [`${this.path}/app/catcursor`]);
+            const argv = [`${this.path}/app/catcursor`];
+            if (Meta.WaylandClient.new_subprocess) { // Mutter 49+
+                this._client = Meta.WaylandClient.new_subprocess(global.context, launcher, argv);
+                this._process = this._client.get_subprocess();
+            } else {
+                this._client = Meta.WaylandClient.new(global.context, launcher);
+                this._process = this._client.spawnv(global.display, argv);
+            }
         } finally {
             launcher.close();
         }
@@ -49,10 +56,12 @@ export default class CatCursor extends Extension {
         this._last = '';
         this._mode = -1;
         this._expires = 0;
-        this._tracker = Meta.CursorTracker.get_for_display(global.display);
-        this._seat = Clutter.get_default_backend().get_default_seat();
         this._connections = [];
+        this._overLayer = false;
         try {
+            this._tracker = global.backend.get_cursor_tracker?.() ??
+                Meta.CursorTracker.get_for_display(global.display);
+            this._seat = Clutter.get_default_backend().get_default_seat();
             this._focus = global.display.focus_window;
             this._connect(global.display, 'notify::focus-window', () => {
                 const win = global.display.focus_window;
@@ -131,8 +140,15 @@ export default class CatCursor extends Extension {
             this._window = null;
             this._cursor(false);
         });
-        this._client.hide_from_window_list(win);
-        this._client.make_dock(win);
+        // Mutter 49 moved these operations onto Meta.Window. Only apply
+        // them after verifying the private client owns this exact window.
+        if (this._client.make_dock) {
+            this._client.hide_from_window_list(win);
+            this._client.make_dock(win);
+        } else {
+            win.hide_from_window_list();
+            win.set_type(Meta.WindowType.DOCK);
+        }
         win.stick();
         win.make_above();
         this._layout();
@@ -211,9 +227,15 @@ export default class CatCursor extends Extension {
             // (touch input). Keep regular Wayland clients receiving their events.
             if (!this._hidden) this._seat.inhibit_unfocus();
             this._hidden = true;
-            this._tracker.set_pointer_visible(false);
+            if (this._tracker.inhibit_cursor_visibility)
+                this._tracker.inhibit_cursor_visibility();
+            else
+                this._tracker.set_pointer_visible(false);
         } else if (!hide && this._hidden) {
-            this._tracker.set_pointer_visible(true);
+            if (this._tracker.uninhibit_cursor_visibility)
+                this._tracker.uninhibit_cursor_visibility();
+            else
+                this._tracker.set_pointer_visible(true);
             this._seat.uninhibit_unfocus();
             this._hidden = false;
         }
@@ -231,13 +253,18 @@ export default class CatCursor extends Extension {
         const [x, y, mask] = global.get_pointer();
         const stage = global.stage;
         const target = stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
-        const current = stage.get_device_actor(this._seat.get_pointer(), null);
+        const current = stage.get_device_actor?.(this._seat.get_pointer(), null);
         const layer = this._window.get_compositor_private();
         // Mutter can cache the underlying surface across a wl_region change.
         // Ask it to re-pick only on a mismatch involving our own input shape.
-        if (layer && current && target && current !== target &&
-            (layer.contains(current) || layer.contains(target)))
+        // 49+ no longer exposes the device actor. Re-pick on crossing our
+        // input region instead, including when the ball moves under a still mouse.
+        const overLayer = !!(layer && target && layer.contains(target));
+        if (layer && (stage.get_device_actor ?
+            current && target && current !== target && (layer.contains(current) || overLayer) :
+            overLayer !== this._overLayer))
             layer.queue_relayout();
+        this._overLayer = overLayer;
 
         let actor = target;
         while (actor && !actor.meta_window) actor = actor.get_parent();

@@ -1,20 +1,89 @@
 #!/bin/sh
-# All synthetic events go to Xvfb, which hosts a Wayland-only nested compositor.
+# All synthetic events go to a private nested or headless compositor.
 set -eu
 cd "$(dirname "$0")/.."
-gnome-shell --version | grep -q ' 46\.' || { echo 'Requires GNOME Shell 46'; exit 1; }
+case "$(gnome-shell --version)" in
+    *' 46.'*) headless=no ;;
+    *' 50.'*) headless=yes ;;
+    *) echo 'Requires GNOME Shell 46 or 50'; exit 1 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/config"
 export XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state" XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=GNOME GNOME_SHELL_SESSION_MODE=user GSETTINGS_BACKEND=keyfile
-export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
-unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS GDK_BACKEND XDG_SESSION_ID SESSION_MANAGER
+export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS GDK_BACKEND XDG_SESSION_ID SESSION_MANAGER
 mkdir -p "$tmp/config/catcursor" test-output/wayland
 printf 'black\n0\n1\n100\n1\n' > "$tmp/config/catcursor/settings.txt"
-./gnome/install.sh
-client="$XDG_DATA_HOME/gnome-shell/extensions/catcursor@local/app"
-export client
+if [ "$#" -eq 1 ]; then
+    dpkg-deb -x "$1" "$tmp/root"
+    export XDG_DATA_DIRS="$tmp/root/usr/share:/usr/local/share:/usr/share"
+    export XCURSOR_PATH="$tmp/root/usr/share/icons:/usr/share/icons"
+    client="$tmp/root/usr/lib/catcursor"
+    app="$tmp/root/usr/bin/catcursor"
+    gsettings set org.gnome.shell enabled-extensions "[]"
+else
+    ./gnome/install.sh
+    client="$XDG_DATA_HOME/gnome-shell/extensions/catcursor@local/app"
+    app=./dist/catcursor
+    gsettings set org.gnome.shell enabled-extensions "['catcursor@local']"
+fi
+export client app
+gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0'
+gsettings set org.gnome.desktop.interface enable-animations false
+if [ "$headless" = yes ]; then
+    # Mutter 50 removed --nested. Use a virtual monitor and a test-only
+    # extension to dismiss the overview and move a virtual pointer instead.
+    helper="$XDG_DATA_HOME/gnome-shell/extensions/probe@local"
+    mkdir -p "$helper"
+    echo '{"uuid":"probe@local","name":"Probe","description":"Headless test","shell-version":["50"]}' >"$helper/metadata.json"
+    cp tests/probe.js "$helper/extension.js"
+    gsettings set org.gnome.shell enabled-extensions "['probe@local','catcursor@local']"
+    dbus-run-session --config-file=tests/bus.conf -- sh -eu <<'HEADLESS'
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
+log=test-output/wayland/shell.log
+gnome-shell --headless --no-x11 --virtual-monitor 1024x768 --wayland-display=cat-test >"$log" 2>&1 &
+shell=$!
+trap 'kill "$shell" 2>/dev/null || true; wait "$shell" || true' EXIT
+export WAYLAND_DISPLAY=cat-test GDK_BACKEND=wayland
+sleep 4
+kill -0 "$shell"
+/usr/bin/python3 tests/wayland.py target >"$HOME/events" &
+target=$!
+sleep 1
+timeout 15 "$app"
+for i in $(seq 1 50); do
+    if "$app" --active && grep -q 'probe: hidden' "$log"; then break; fi
+    sleep .2
+done
+"$app" --active
+grep -q 'probe: hidden' "$log"
+"$app" --recall
+sleep .5
+touch "$HOME/drag"
+sleep 3
+grep -q 'probe: dragged' "$log"
+test "$(grep -c '^button-press-event$' "$HOME/events")" = 1
+test "$(grep -c '^button-release-event$' "$HOME/events")" = 1
+"$app" --toggle
+sleep .5
+code=0
+"$app" --active || code=$?
+test "$code" = 2
+grep -q 'probe: restored' "$log"
+"$app" --toggle
+sleep 1
+"$app" --active
+"$app" --exit
+sleep .5
+test "$(grep -c 'probe: restored' "$log")" -ge 2
+if grep -E 'JS ERROR|Gjs-CRITICAL|Gtk-CRITICAL|Clutter-CRITICAL|mutter-CRITICAL' "$log"; then exit 1; fi
+kill "$target"
+echo 'GNOME 50 headless: launch, cursor visibility, clicks, drag, pause, resume and exit passed'
+HEADLESS
+    exit
+fi
 # Only instrument the private test copy. Mark the frame when a fast click and
 # scroll have reached the real WebKit controller, not just the Shell observer.
 cat >>"$client/web/app.js" <<'JS'
@@ -33,15 +102,9 @@ cat >>"$client/web/app.js" <<'JS'
     };
 }
 JS
-gsettings set org.gnome.shell enabled-extensions "['catcursor@local']"
-gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0'
-gsettings set org.gnome.desktop.interface enable-animations false
 # Do not activate desktop/session services belonging to the real user.
-cat >"$tmp/bus.conf" <<'BUS'
-<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default">
-<allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>
-BUS
-dbus-run-session --config-file="$tmp/bus.conf" -- xvfb-run -a -s '-screen 0 1440x920x24' sh -eu <<'TEST'
+dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a -s '-screen 0 1440x920x24' sh -eu <<'TEST'
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 log=test-output/wayland/shell.log
 gnome-shell --sm-disable --wayland --nested --no-x11 --wayland-display=cat-test >"$log" 2>&1 &
 shell=$!
@@ -52,7 +115,6 @@ cleanup() {
 }
 trap cleanup EXIT
 export WAYLAND_DISPLAY=cat-test GDK_BACKEND=wayland
-app=./dist/catcursor
 status() {
     for i in $(seq 1 50); do
         code=0
@@ -66,14 +128,39 @@ status() {
 shot() { /usr/bin/python3 tests/wayland.py "$1"; }
 sleep 4
 kill -0 "$shell"
-gdbus introspect --session -d org.gnome.Shell -o /org/gnome/Shell/Extensions/CatCursor | grep -F Launch
 xdotool mousemove 320 300 key Escape
 sleep .5
 /usr/bin/python3 tests/wayland.py target >"$HOME/events" &
 target=$!
 sleep 1
-timeout 8 "$app"
+if [ "$app" != ./dist/catcursor ]; then
+    # Only the private Shell knows this test extension. Confirm the first-run
+    # dialog by keyboard, then check that the launcher restored the old theme.
+    gsettings set org.gnome.shell disable-user-extensions true
+    timeout 10 "$app" &
+    first=$!
+    sleep 1.5
+    xdotool key Tab Tab Return
+    wait "$first"
+    test "$(gsettings get org.gnome.shell disable-user-extensions)" = true
+    gsettings set org.gnome.shell disable-user-extensions false
+    test "$(gsettings get org.gnome.desktop.interface cursor-theme)" = "'CatCursor'"
+    sleep .5
+    xdotool mousemove 30 180 sleep .2 mousemove 320 300 sleep .35
+    shot theme
+    timeout 15 "$app" &
+    launcher=$!
+    sleep 1.5
+    xdotool key Tab Return
+    wait "$launcher"
+    test "$(gsettings get org.gnome.desktop.interface cursor-theme)" != "'CatCursor'"
+else
+    timeout 8 "$app"
+fi
+gdbus introspect --session -d org.gnome.Shell -o /org/gnome/Shell/Extensions/CatCursor | grep -F Launch
 status 0
+# Let the compositor finish returning focus from the consent dialog.
+sleep .4
 xdotool mousemove 470 360 key a
 sleep .8
 grep -q '^focused$' "$HOME/events"
@@ -138,7 +225,8 @@ gsettings set org.gnome.shell enabled-extensions "[]"
 status 1
 sleep .5
 shot disabled
-# With no extension the same launcher must stay in ordinary viewer mode.
+# The native binary retains its standalone viewer fallback.
+app="$client/catcursor"
 timeout 15 "$app" 2>"$HOME/standalone.log" &
 viewer=$!
 sleep 2

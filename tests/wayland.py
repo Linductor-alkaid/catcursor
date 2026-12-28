@@ -37,7 +37,10 @@ def check(name):
     def black(r, g, b):
         return max(r, g, b) < 35
 
-    if name == 'recall':
+    if name == 'theme':
+        cursor = image.crop((318, 297, 344, 324))
+        assert sum(black(*rgb) for rgb in cursor.getdata()) > 120, 'no cat-shaped GTK cursor'
+    elif name == 'recall':
         assert pixels(400, 316, gold) > 500, 'ball did not return to the work area center'
     elif name == 'drag':
         assert pixels(600, 290, gold) > 350 and pixels(400, 316, gold) < 200, 'ball did not move'

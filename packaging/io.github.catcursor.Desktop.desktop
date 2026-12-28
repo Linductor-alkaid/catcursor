@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=Cat Cursor
+Comment=Unofficial desktop companion for personal study · Support the original by Bitan Paul
+Comment[zh_CN]=桌面光标 · 非官方学习复刻，请支持 Bitan Paul 原作
+Exec=catcursor
+TryExec=catcursor
+Icon=io.github.catcursor.Desktop
+Terminal=false
+Categories=Utility;Amusement;
+Keywords=cat;cursor;mouse;pet;
+Keywords[zh_CN]=猫;光标;鼠标;桌宠;
+Actions=Play;Toggle;Recall;Exit;
+
+[Desktop Action Play]
+Name=Playground
+Name[zh_CN]=试玩与图鉴
+Exec=catcursor --play
+
+[Desktop Action Toggle]
+Name=Pause or resume tracking
+Name[zh_CN]=暂停或恢复跟随
+Exec=catcursor --toggle
+
+[Desktop Action Recall]
+Name=Recall yarn
+Name[zh_CN]=找回毛线球
+Exec=catcursor --recall
+
+[Desktop Action Exit]
+Name=Exit and restore cursor
+Name[zh_CN]=退出并恢复光标
+Exec=catcursor --exit

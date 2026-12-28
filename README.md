@@ -23,77 +23,102 @@
 
 ## 先选运行方式
 
-| 环境 | 桌面跟随、全局交互和毛线球 | 窗口内试玩、图鉴和骨骼 |
-| :--- | :---: | :---: |
-| Windows 10 / 11 x64 | 支持 | 支持 |
-| Ubuntu 20.04 起，Xorg / X11 + 桌面合成 | 支持 | 支持 |
-| Ubuntu 24.04 · GNOME Shell 46 + Wayland | [实验性支持，需安装扩展](#wayland) | 支持 |
-| 其他 Wayland、未启用扩展或未开启合成的 X11 | 不支持 | 自动打开试玩窗口 |
+| 桌面环境 | 启动 Cat Cursor 后 | 验证情况 |
+| :--- | :--- | :--- |
+| Windows 10 / 11 x64 | 桌面跟随、毛线球和全局交互 | [Windows 使用说明](#windows) |
+| Ubuntu 20.04 起 · Xorg / X11，已开启桌面合成 | 直接进入桌面跟随 | 20.04、22.04、24.04、26.04 隔离 X11 测试 |
+| GNOME 46–50 · Wayland | [启用随包扩展](#wayland)后进入桌面跟随 | 46、50 已做隔离会话测试；47–49 仅做接口适配 |
+| 旧版 GNOME、禁用扩展的 GNOME、KDE Plasma · Wayland | 可选[眨眼小猫光标](#theme)或窗口试玩 | GNOME 已验证；Plasma 只测过命令接口模拟 |
+| 其他 Wayland 桌面 | 窗口试玩；支持 Xcursor 的桌面可尝试手动选主题 | 不提供全局交互 |
 
-两端共用同一套离线动画、物理和音效。可选黑猫、橘色虎斑猫、棕色小狗、巴哥犬、腊肠犬、金丝熊和灰兔。桌面模式可调 **50%–200%** 大小，切换「仅显示宠物」「定位圆点」「系统箭头」，也可以单独关闭音效和毛线球。
+桌面跟随模式可选黑猫、橘色虎斑猫、棕色小狗、巴哥犬、腊肠犬、金丝熊和灰兔。可调 **50%–200%** 大小，切换「仅显示宠物」「定位圆点」「系统箭头」，也可以单独关闭音效和毛线球。只看动画、图鉴或骨骼不需要扩展。
 
 <a id="linux"></a>
 ## Linux 安装
 
-在项目根目录运行以下命令。请先安装系统更新，尤其是 Ubuntu 20.04 的 WebKitGTK 更新。脚本使用系统的 C++ 编译器和 Node.js，不需要 npm 安装依赖。
+### 安装 `.deb` 并启动
+
+请在本机[构建安装包](#deb-build)，使用与系统版本、架构匹配的文件。下面以 Ubuntu 24.04 amd64 为例：
 
 ```bash
-echo "$XDG_SESSION_TYPE"   # x11 或 wayland
-sudo apt update
-sudo apt install g++ pkg-config nodejs libgtk-3-dev libayatana-appindicator3-dev \
-  libxi-dev libxfixes-dev libx11-dev libpulse-dev \
-  gstreamer1.0-plugins-good gstreamer1.0-pulseaudio
-
-# 选择当前发行版提供的 WebKitGTK 开发包
-if apt-cache show libwebkit2gtk-4.1-dev 2>/dev/null | grep -q '^Package:'; then
-  sudo apt install libwebkit2gtk-4.1-dev
-else
-  sudo apt install libwebkit2gtk-4.0-dev
-fi
-
-./build.sh
+sudo apt install ./dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
+catcursor
 ```
 
-**X11 / Xorg：** 在开启桌面合成的会话里运行 `./dist/catcursor` 即可。Ubuntu 20.04 要使用桌面跟随，请在登录时从齿轮菜单选择 Xorg 会话。仅设置 `GDK_BACKEND=x11` 不能让 XWayland 获取整个 Wayland 桌面的输入。
+也可以用 `sudo dpkg -i ./dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb` 安装。若提示缺依赖，运行 `sudo apt -f install`，确认会安装所需组件后再继续。
 
-**只想看动画？** 两种会话都能直接运行 `./dist/catcursor --play`、`--sheet` 或 `--bones`，分别打开试玩、动作图鉴或骨骼视图。单独打开时，关窗即退出。不需要安装扩展。
+安装后，在应用菜单中搜索 **Cat Cursor** 或以普通用户运行 `catcursor`。**不要用 sudo 启动。** 安装过程不会代替用户开启扩展、修改光标、注销桌面或设置自启动。
+
+- **X11：** 直接移动鼠标试试。没有合成器时会打开试玩窗口。Ubuntu 20.04 / 22.04 的默认 GNOME 版本较旧，需要毛线球等完整交互时，请在登录界面选择 Xorg 会话。
+- **Wayland：** 启动器优先尝试 GNOME 扩展，不可用时说明原因并提供兼容选项。单独设置 `GDK_BACKEND=x11` 不能让 XWayland 获得整个桌面的输入。
+- **仅打开窗口：** `catcursor --play` 试玩，`catcursor --sheet` 查看动作图鉴，`catcursor --bones` 查看骨骼。单独打开时，关窗即退出。
 
 <a id="wayland"></a>
-### Wayland · GNOME Shell 46（实验性）
+### GNOME Wayland · 桌面跟随（实验性）
 
 <p align="center">
   <img src="docs/images/wayland.png" width="920" alt="GNOME Wayland 实测截图：跟随指针、找回毛线球、按住拖动">
   <br><sub>来自关闭 XWayland 的嵌套 GNOME 46 会话，截取自原生 GTK 窗口上方。</sub>
 </p>
 
-先执行 `gnome-shell --version` 确认主版本是 **46**，再按下面的步骤操作。扩展在 GNOME Shell 内运行，能观察全局指针事件。请先阅读[扩展源码](gnome/extension.js)，只在信任它时安装。**不要使用 sudo**。
+1. 用 `gnome-shell --version` 确认版本。`.deb` 已包含 `catcursor@local`，**不需要再运行 `gnome/install.sh`**。
+2. 首次启动时，阅读[扩展源码](gnome/extension.js)和权限说明，信任后选择「启用并启动」。扩展在 GNOME Shell 内运行，负责全局指针事件、窗口定位和光标恢复。启动命令返回终端后，桌面进程仍由扩展管理。
+3. 若提示 **GNOME 尚未发现扩展**，说明当前会话还没有加载新安装的扩展。可以先选择「使用小猫光标」。保存工作、注销并重新登录一次，再启动 Cat Cursor。进入完整模式前，启动器会恢复它先前替换的主题。
 
-1. 完成上面的构建，关闭独立试玩窗口，在项目根目录运行 `./gnome/install.sh`。脚本只安装到当前用户的扩展目录，不会自动启用。
-2. 保存工作，**注销并重新登录 Wayland 会话**。回到项目目录，执行：
+**排查：** `gnome-extensions info catcursor@local` 可查看状态和路径。若全局扩展开关已关，程序不会代你打开。若以前手动安装过用户版，请先退出旧实例、禁用扩展，确认路径位于自己的用户扩展目录后再运行 `gnome-extensions uninstall catcursor@local`，重新登录以加载系统包。升级后若提示仍在使用旧版，也需重新登录。
 
-   ```bash
-   gnome-extensions enable catcursor@local
-   ./dist/catcursor
-   ```
+**没有托盘图标？** 检查 AppIndicator / Ubuntu AppIndicators 扩展。它与负责跟随的 Cat Cursor 扩展不同。没有托盘也可用[快捷键和命令行](#controls)。桌面模式需要图形会话 D-Bus，音量联动需要 PulseAudio 或 `pipewire-pulse`。
 
-3. 等几秒，移动鼠标试试。启动命令返回终端是正常的，桌面进程由扩展启动。用 `./dist/catcursor --recall` 找回球，`./dist/catcursor --exit` 退出。
+<a id="theme"></a>
+### 兼容模式 · 眨眼小猫光标
 
-**如果只出现试玩窗口**，关闭它，运行 `gnome-extensions info catcursor@local` 确认扩展已启用，再重新启动。其他 GNOME 主版本、KDE Plasma 和 wlroots 会话尚无对应的桌面适配。
-
-**如果没有托盘图标**，请检查 AppIndicator / Ubuntu AppIndicators 扩展。它负责显示设置菜单，与提供跟随功能的 Cat Cursor 扩展不同。没有托盘也能使用[快捷键和命令行](#controls)。Linux 桌面模式需要图形会话的 D-Bus，音量联动需要 PulseAudio 或 `pipewire-pulse`。
-
-<details>
-<summary><strong>升级、停用与卸载扩展</strong></summary>
-
-扩展从 `${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/catcursor@local/app/` 启动安装时复制的客户端。只重新编译 `dist/` 不会更新它。
+只想把普通箭头换成黑猫，或暂时无法使用 GNOME 扩展时，可直接运行：
 
 ```bash
-./dist/catcursor --exit                  # 如仍在运行
-gnome-extensions disable catcursor@local
+catcursor --theme     # 切换到 Cat Cursor 主题，左耳尖是点击位置
+catcursor --restore   # 恢复先前的主题，不退出试玩窗口
 ```
 
-- **升级：** 重新执行 `./build.sh` 和 `./gnome/install.sh`，注销、重新登录后再启用并启动。
-- **卸载：** 禁用后运行 `gnome-extensions uninstall catcursor@local`。个人设置单独保存，不会随扩展删除。
+这是**持久的系统光标主题**，不需要后台进程。它只有眨眼动作，没有跟随物理、毛线球、按键反应或音效。文本、缩放等指针继承基础主题。某些应用会缓存或自行绘制指针，可能需要重新打开应用才能看到变化。
+
+GNOME 使用当前用户的桌面设置；Plasma 需要 `kreadconfig6` 或 `kreadconfig5` 以及 `plasma-apply-cursortheme`。程序不会覆盖你后来手动选择的新主题。其他桌面若支持 Xcursor，可在光标设置中手动选择 **Cat Cursor**（目录名 `CatCursor`），也请手动恢复。
+
+### 退出与卸载
+
+**先恢复光标，再卸载包。** 每个启用过主题的用户都需要在自己的桌面会话中恢复一次。若已先卸载，可在系统设置中重新选择原来的光标主题。
+
+```bash
+catcursor --exit                             # 退出应用并恢复启动器替换的光标
+gnome-extensions disable catcursor@local      # 仅 GNOME 且已启用时执行
+sudo apt remove catcursor
+```
+
+<a id="deb-build"></a>
+<details>
+<summary><strong>从源码构建 .deb 或直接运行</strong></summary>
+
+在项目根目录运行以下命令。先更新系统，尤其是 Ubuntu 20.04 的 WebKitGTK。构建使用系统 C++ 编译器和 Node.js，不需要 npm 安装依赖。
+
+```bash
+sudo apt update
+sudo apt install g++ pkg-config nodejs libgtk-3-dev libayatana-appindicator3-dev \
+  libxi-dev libxfixes-dev libx11-dev libpulse-dev \
+  gstreamer1.0-plugins-good gstreamer1.0-pulseaudio \
+  dpkg-dev desktop-file-utils python3-pil x11-apps
+
+if apt-cache show libwebkit2gtk-4.1-dev 2>/dev/null | grep -q '^Package:'; then
+  sudo apt install libwebkit2gtk-4.1-dev
+else
+  sudo apt install libwebkit2gtk-4.0-dev
+fi
+
+./package-deb.sh
+ls -lh dist/*.deb
+```
+
+`package-deb.sh` 会先运行 `./build.sh`，再根据本机库生成依赖和版本号。请在目标发行版上分别构建，不要混用不同的 WebKitGTK 和系统 ABI。安装包只供个人本地学习，请勿发布或传播。
+
+**不安装系统包：** 运行 `./build.sh`，X11 下直接启动 `./dist/catcursor`。若要在 GNOME 46–50 Wayland 上试用，运行 `./gnome/install.sh` 安装到当前用户目录，注销并重新登录，执行 `gnome-extensions enable catcursor@local` 和 `./dist/catcursor`。每次更新都需重新安装用户扩展并重新登录。未启用扩展时，独立程序只打开试玩窗口；`--theme` 和 `--restore` 仅由 `.deb` 启动器提供。
 
 </details>
 
@@ -127,11 +152,11 @@ gnome-extensions disable catcursor@local
 | 控制 | Linux | Windows |
 | :--- | :--- | :--- |
 | 暂停 / 恢复 | `Ctrl + Shift + F8` | `Ctrl + Alt + F8` |
-| 命令行暂停 / 恢复 | `./dist/catcursor --toggle` | `.\dist\CatCursor.exe --toggle` |
-| 恢复跟随并找回球 | `./dist/catcursor --recall` | `.\dist\CatCursor.exe --recall` |
-| 退出并恢复指针 | `./dist/catcursor --exit` | `.\dist\CatCursor.exe --exit` |
+| 命令行暂停 / 恢复 | `catcursor --toggle` | `.\dist\CatCursor.exe --toggle` |
+| 恢复跟随并找回球 | `catcursor --recall` | `.\dist\CatCursor.exe --recall` |
+| 退出并恢复指针 | `catcursor --exit` | `.\dist\CatCursor.exe --exit` |
 
-再次运行程序可打开试玩页。试玩窗口在前台时，桌面上的小猫会暂时隐藏。快捷键冲突时请使用托盘或命令行。两个平台都支持 `--active`：退出码 `0` 表示正在跟随，`2` 表示暂未跟随，`1` 表示没有桌面实例。
+表中 Linux 命令使用 `.deb` 入口；直接运行源码构建时，将 `catcursor` 换成 `./dist/catcursor`。再次运行程序可打开试玩页。试玩窗口在前台时，桌面上的小猫会暂时隐藏。快捷键冲突时请使用托盘或命令行。两个平台都支持 `--active`：退出码 `0` 表示正在跟随，`2` 表示暂未跟随，`1` 表示没有桌面实例。
 
 ## 试玩与动作图鉴
 
@@ -160,21 +185,19 @@ gnome-extensions disable catcursor@local
 
 `tools/prepare.cjs` 检查 `upstream/` 快照并接入 `src/connect.js`，不改写存档。Windows 宿主在 `src/*.cs`，Linux 宿主在 `src/linux/`，GNOME Shell 扩展在 `gnome/`。不同 Ubuntu 版本请分别编译，不要把链接 WebKitGTK 4.1 的可执行文件直接复制到只有 4.0 的系统。
 
-Linux 构建后，推荐在独立虚拟显示器上测试。脚本会启动自己的 Xvfb 和会话总线，不会移动真实桌面的鼠标。
+构建后，在独立虚拟显示器上测试。脚本使用临时用户目录和私有 D-Bus，不会移动真实桌面的鼠标。下面以 Ubuntu 24.04 为例，请替换成自己的包名：
 
 ```bash
-sudo apt install xvfb xauth xcompmgr xdotool dbus-x11
+sudo apt install xvfb xauth xcompmgr xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
 ./tests/linux.sh
+./tests/deb.sh dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
+# 仅 GNOME Shell 46 或 50，无参数时测试源码版
+./tests/wayland.sh dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
 ```
 
-`./dist/catcursor --test` 可单独运行共享动画和图鉴检查，需要已合成的 X11 桌面。完整脚本还会测试毛线球命中、Ctrl 穿透、拖放、全局快捷键和跨进程命令。Ubuntu 20.04（WebKitGTK 4.0）与 24.04（4.1）已在隔离 X11 环境中验证。音量和静音通知另用 PipeWire 虚拟输出测试，未覆盖所有窗口管理器、实体多屏布局或音频设备。
-
-GNOME Shell 46 还可运行原生 Wayland 回归测试。脚本在临时用户目录和私有 D-Bus 中安装扩展，启动关闭 XWayland 的嵌套 GNOME Shell。Xvfb 仅承载外层测试显示器。测试覆盖跟随、拖球、Ctrl 穿透、快速点击、滚轮、焦点、暂停、试玩切换、客户端卡住时恢复箭头，以及退出和禁用扩展。截图和 Shell 日志保存在 `test-output/wayland/`。实体多屏与分数缩放仍需实机验证。
-
-```bash
-sudo apt install xvfb xauth xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
-./tests/wayland.sh
-```
+- **X11：** `./tests/linux.sh` 在 Xvfb 中运行共享动画、图鉴、拖放、Ctrl 穿透、快捷键和跨进程命令测试。`./tests/deb.sh` 还检查宿主依赖、私有 dpkg 数据库中的安装与卸载、桌面入口、主题恢复及包内 X11 程序。无需 sudo 运行测试。
+- **Wayland：** 测试关闭 XWayland。GNOME 46 使用嵌套会话检查跟随、拖球、穿透、快速点击、滚轮、焦点、暂停、试玩、卡死保护和退出；包测试还验证首次授权和切换主题。GNOME 50 使用无头合成器、虚拟显示器和虚拟指针检查启动、点击穿透、拖球、暂停、恢复及退出。日志和 GNOME 46 截图位于 `test-output/wayland/`。
+- **范围：** 音量和静音通知另用 PipeWire 虚拟输出测试。实体多屏、分数缩放、不同显卡驱动及真实 Plasma 会话仍需验证。
 
 Windows 请先退出桌面实例，再运行 `dist\CatCursor.exe --test`，保持测试窗口可见。两端的截图和结果保存在 `test-output/`。如需额外检查 Windows 桌面命中，请重新启动普通实例、打开毛线球并露出部分桌面：
 

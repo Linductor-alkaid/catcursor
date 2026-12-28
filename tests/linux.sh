@@ -4,18 +4,19 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export app="${1:-./dist/catcursor}"
+export HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache"
 export XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
-export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
-unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 mkdir -p "$tmp/catcursor"
 printf 'black\n0\n1\n100\n1\n' >"$tmp/catcursor/settings.txt"
-dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' sh -eu <<'TEST'
+dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a -s '-screen 0 1440x900x24' sh -eu <<'TEST'
 xcompmgr -n &
 compositor=$!
 trap 'kill "$compositor" 2>/dev/null || true' EXIT
 sleep 0.5
-app=./dist/catcursor
-"$app" --test
+if [ "$app" = ./dist/catcursor ]; then "$app" --test; fi
 "$app" &
 pid=$!
 trap 'kill "$pid" "$compositor" 2>/dev/null || true' EXIT
@@ -50,7 +51,9 @@ sleep .3
 test "$(window)" = "$yarn"
 xdotool mousemove 720 450
 test "$(window)" = "$background"
-xdotool key ctrl+shift+F8
+# Xvfb's F8 keycode. Some xdotool/XKB combinations add an unwanted Alt
+# modifier when resolving the symbolic name F8 (XF86Switch_VT_8).
+xdotool key ctrl+shift+74
 sleep .3
 status=0
 "$app" --active || status=$?

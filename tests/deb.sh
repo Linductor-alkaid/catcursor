@@ -1,0 +1,67 @@
+#!/bin/sh
+# Only operate on our own package and a throw-away dpkg database.
+set -eu
+cd "$(dirname "$0")/.."
+deb=$(realpath "${1:?Usage: ./tests/deb.sh dist/catcursor_VERSION_ARCH.deb}")
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+root="$tmp/root"
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
+export PATH="$PATH:/usr/sbin:/sbin"
+export GSETTINGS_BACKEND=keyfile XDG_CURRENT_DESKTOP=GNOME
+unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
+mkdir -p "$root/var/lib/dpkg/updates" "$root/var/lib/dpkg/info" "$tmp/config"
+touch "$root/var/lib/dpkg/status" "$root/var/lib/dpkg/available"
+dpkg-deb -e "$deb" "$tmp/control"
+test "$(dpkg-deb -f "$deb" Package)" = catcursor
+for script in preinst postinst prerm postrm; do test ! -e "$tmp/control/$script"; done
+# Check runtime dependencies against the host; the empty private database
+# does not know about them. Never install into / or touch a live session.
+echo "Source: catcursor" >"$tmp/source"
+dpkg-checkbuilddeps -I -d "$(dpkg-deb -f "$deb" Depends)" "$tmp/source"
+private_dpkg() { dpkg --root="$root" --log="$tmp/actions.log" --path-include="/usr/share/doc/*" --force-not-root --force-bad-path --force-depends "$@"; }
+private_dpkg -i "$deb" 2>"$tmp/dpkg.log" || { cat "$tmp/dpkg.log" >&2; exit 1; }
+(cd "$root" && md5sum --quiet -c "$tmp/control/md5sums")
+usr=$root/usr
+app=$usr/bin/catcursor
+desktop-file-validate "$usr/share/applications/io.github.catcursor.Desktop.desktop"
+test -x "$usr/share/gnome-shell/extensions/catcursor@local/app/catcursor"
+test -s "$usr/share/icons/CatCursor/cursors/left_ptr"
+test -s "$usr/share/doc/catcursor/web/OFL.txt"
+current() { gsettings get org.gnome.desktop.interface cursor-theme; }
+old=$(current)
+"$app" --theme
+"$app" --theme
+test "$(current)" = "'CatCursor'"
+"$app" --exit
+test "$(current)" = "$old"
+"$app" --theme
+gsettings set org.gnome.desktop.interface cursor-theme Other
+"$app" --restore
+test "$(current)" = "'Other'"
+# Test the Plasma command contract without accessing an actual KDE session.
+(
+    export PATH="$tmp/bin:$PATH" XDG_CURRENT_DESKTOP=KDE XCURSOR_PATH="$tmp/icons"
+    mkdir -p "$tmp/bin" "$tmp/icons/default"
+    printf '[Icon Theme]\nInherits=Example\n' >"$tmp/icons/default/index.theme"
+    echo default >"$tmp/theme"
+    cat >"$tmp/bin/kreadconfig6" <<'EOF'
+#!/bin/sh
+cat "$HOME/theme"
+EOF
+    cat >"$tmp/bin/plasma-apply-cursortheme" <<'EOF'
+#!/bin/sh
+[ "$1" = -- ] && echo "$2" >"$HOME/theme"
+EOF
+    chmod +x "$tmp/bin/"*
+    "$app" --theme
+    test "$(cat "$tmp/theme")" = CatCursor
+    "$app" --restore
+    test "$(cat "$tmp/theme")" = Example
+)
+./tests/linux.sh "$app"
+private_dpkg -P catcursor
+test ! -e "$app"
+test ! -e "$usr/share/gnome-shell/extensions/catcursor@local"
+test ! -e "$usr/share/icons/CatCursor"
+echo 'Installed package, desktop launch, theme restore and purge passed'

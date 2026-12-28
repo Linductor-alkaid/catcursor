@@ -2,6 +2,6 @@
   "uuid": "catcursor@local",
   "name": "Cat Cursor · Wayland",
   "description": "非官方桌面复刻 · 仅供个人学习。为本地 Cat Cursor 提供 GNOME Wayland 桌面跟随和毛线球交互。请支持 Bitan Paul 的原作。",
-  "shell-version": ["46"],
-  "version": 1
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "version": 2
 }

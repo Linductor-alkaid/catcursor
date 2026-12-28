@@ -17,6 +17,17 @@ internal static class Win
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr window,bool enabled);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
+    // DPI scale of the window, matching the scale used for the overlay's
+    // pointer coordinates. Missing on pre-1607 Windows, where 96 DPI is assumed.
+    public static double Scale(IntPtr window)
+    {
+        try {
+            uint dpi=GetDpiForWindow(window);
+            if(dpi!=0)return dpi/96.0;
+        } catch(EntryPointNotFoundException){}
+        return 1;
+    }
     [StructLayout(LayoutKind.Sequential)]
     public struct CursorState { public int size,flags; public IntPtr cursor; public Point position; }
 

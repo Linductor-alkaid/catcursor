@@ -152,6 +152,15 @@ internal sealed class Program : ApplicationContext
             if(disposed)return;
             layer=await env.CreateCoreWebView2CompositionControllerAsync(surface.Handle);
             layer.DefaultBackgroundColor=Color.Transparent;
+            // Manage the rasterization scale ourselves: after a runtime DPI
+            // change the automatic monitor tracking could leave the page at
+            // 150% (devicePixelRatio 1.5) while the composition visual still
+            // rasterized at 100%, so the pet appeared at pointer/1.5. Setting
+            // it explicitly from the window DPI keeps CSS pixels, pointer
+            // coordinates and the rendered pixels in the same space.
+            layer.BoundsMode=CoreWebView2BoundsMode.UseRawPixels;
+            layer.ShouldDetectMonitorScaleChanges=false;
+            layer.RasterizationScale=Win.Scale(surface.Handle);
             layer.Bounds=surface.ClientRectangle;
             layer.RootVisualTarget=surface.Visual;
             layer.IsVisible=true;
@@ -256,7 +265,10 @@ internal sealed class Program : ApplicationContext
     {
         var rect=test?new Rectangle(40,60,1050,670):SystemInformation.VirtualScreen;
         Win.SetWindowPos(surface.Handle,new IntPtr(-1),rect.Left,rect.Top,rect.Width,rect.Height,0x10);
-        if(layer!=null){layer.Bounds=surface.ClientRectangle;layer.NotifyParentWindowPositionChanged();surface.Commit();}
+        if(layer!=null){
+            layer.BoundsMode=CoreWebView2BoundsMode.UseRawPixels;
+            layer.RasterizationScale=Win.Scale(surface.Handle);
+            layer.Bounds=surface.ClientRectangle;layer.NotifyParentWindowPositionChanged();surface.Commit();}
         Win.PassThroughProxy(browserPid,surface.Bounds);
         if(input!=null)input.Screen=surface.Bounds;
         if(online)SendWorkAreas();
@@ -294,7 +306,10 @@ internal sealed class Program : ApplicationContext
     void Tick(object sender,EventArgs args)
     {
         if(test||!online||disposed)return;
-        if(shown && frames%60==0)Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
+        if(shown && frames%60==0) {
+            Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
+            if(layer!=null && Math.Abs(layer.RasterizationScale-Win.Scale(surface.Handle))>0.001)Resize();
+        }
         else if(shown && frames%6==0)Win.AssertTopmost(surface.Handle,browserPid);
         if(++frames%5==1) {
             if(signals["exit"].WaitOne(0)){ExitThread();return;}

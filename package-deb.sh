@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 umask 022
 ./build.sh
 . /etc/os-release
-version="0.3.1-1+${ID}${VERSION_ID}"
+version="0.3.2-1+${ID}${VERSION_ID}"
 arch=$(dpkg --print-architecture)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

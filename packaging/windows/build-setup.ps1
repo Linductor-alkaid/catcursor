@@ -8,14 +8,14 @@ if (!(Test-Path $exe)) { throw 'dist\CatCursor.exe not found. Run .\build.ps1 fi
 
 $stage = Join-Path $PSScriptRoot '.stage'
 $payload = Join-Path $PSScriptRoot 'payload.zip'
-$out = Join-Path $dist 'CatCursor-Setup-0.3.1.exe'
+$out = Join-Path $dist 'CatCursor-Setup-0.3.2.exe'
 $icon = Join-Path $root 'src\cat.ico'
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
 # Stages the runtime files from dist; docs are for the repository, not the install.
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
-Get-ChildItem $dist | Where-Object { $_.Name -notin @('docs', 'CatCursor-Setup-0.3.1.exe') } | ForEach-Object {
+Get-ChildItem $dist | Where-Object { $_.Name -ne 'docs' -and $_.Name -notlike 'CatCursor-Setup-*.exe' } | ForEach-Object {
     Copy-Item $_.FullName -Destination $stage -Recurse -Force
 }
 

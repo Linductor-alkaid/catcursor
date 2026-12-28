@@ -142,7 +142,7 @@ ls -lh dist/*.deb
 .\packaging\windows\build-setup.ps1
 ```
 
-会在 `dist` 生成单文件 `CatCursor-Setup-0.3.1.exe`，安装到 `%LOCALAPPDATA%\Programs\CatCursor`，创建桌面与开始菜单快捷方式，并在「设置 → 应用」中注册卸载项。推送 `v*` 标签时，GitHub Actions 的 `Build installers` 工作流会自动构建 Windows 安装包和 Ubuntu 22.04 / 24.04 的 `.deb`，并发布到 Release；也可以在 Actions 页面手动触发并下载构建产物（仅供个人学习使用，请勿传播）。
+会在 `dist` 生成单文件 `CatCursor-Setup-0.3.2.exe`，安装到 `%LOCALAPPDATA%\Programs\CatCursor`，创建桌面与开始菜单快捷方式，并在「设置 → 应用」中注册卸载项。推送 `v*` 标签时，GitHub Actions 的 `Build installers` 工作流会自动构建 Windows 安装包和 Ubuntu 22.04 / 24.04 的 `.deb`，并发布到 Release；也可以在 Actions 页面手动触发并下载构建产物（仅供个人学习使用，请勿传播）。
 
 <a id="controls"></a>
 ## 在桌面上玩

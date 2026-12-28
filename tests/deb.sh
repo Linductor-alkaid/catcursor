@@ -60,6 +60,9 @@ EOF
     test "$(cat "$tmp/theme")" = Example
 )
 ./tests/linux.sh "$app"
+# Jammy's WebKit can composite correctly under llvmpipe but leaves trails
+# without GL. Exercise the latter independently, including device scaling.
+WEBKIT_DISABLE_COMPOSITING_MODE=1 CATCURSOR_TEST_SCALE=2 ./tests/linux.sh "$app"
 private_dpkg -P catcursor
 test ! -e "$app"
 test ! -e "$usr/share/gnome-shell/extensions/catcursor@local"

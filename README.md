@@ -41,11 +41,13 @@
 请在本机[构建安装包](#deb-build)，使用与系统版本、架构匹配的文件。下面以 Ubuntu 24.04 amd64 为例：
 
 ```bash
-sudo apt install ./dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
+sudo apt install ./dist/catcursor_0.3.1-1+ubuntu24.04_amd64.deb
 catcursor
 ```
 
-也可以用 `sudo dpkg -i ./dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb` 安装。若提示缺依赖，运行 `sudo apt -f install`，确认会安装所需组件后再继续。
+也可以用 `sudo dpkg -i ./dist/catcursor_0.3.1-1+ubuntu24.04_amd64.deb` 安装。若提示缺依赖，运行 `sudo apt -f install`，确认会安装所需组件后再继续。
+
+**从 0.3.0 升级：** 先运行 `catcursor --exit`，再安装新版。GNOME Wayland 用户请保存工作，注销后重新登录，让 Shell 加载新版扩展（版本 3），再运行 `catcursor`。仅重启应用不会更新已加载的扩展。
 
 安装后，在应用菜单中搜索 **Cat Cursor** 或以普通用户运行 `catcursor`。**不要用 sudo 启动。** 安装过程不会代替用户开启扩展、修改光标、注销桌面或设置自启动。
 
@@ -190,14 +192,17 @@ ls -lh dist/*.deb
 ```bash
 sudo apt install xvfb xauth xcompmgr xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
 ./tests/linux.sh
-./tests/deb.sh dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
+./tests/deb.sh dist/catcursor_0.3.1-1+ubuntu24.04_amd64.deb
 # 仅 GNOME Shell 46 或 50，无参数时测试源码版
-./tests/wayland.sh dist/catcursor_0.3.0-1+ubuntu24.04_amd64.deb
+./tests/wayland.sh dist/catcursor_0.3.1-1+ubuntu24.04_amd64.deb
+# GNOME 46：额外检查 150% 分数缩放、200% 整数缩放
+CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
+CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
-- **X11：** `./tests/linux.sh` 在 Xvfb 中运行共享动画、图鉴、拖放、Ctrl 穿透、快捷键和跨进程命令测试。`./tests/deb.sh` 还检查宿主依赖、私有 dpkg 数据库中的安装与卸载、桌面入口、主题恢复及包内 X11 程序。无需 sudo 运行测试。
+- **X11：** `./tests/linux.sh` 在 Xvfb 中运行共享动画、图鉴、快速移动后的残影像素对比、拖放、Ctrl 穿透、快捷键和跨进程命令测试。`./tests/deb.sh` 还检查宿主依赖、私有 dpkg 数据库中的安装与卸载、桌面入口、主题恢复及包内 X11 程序，并在禁用 WebKit 合成、200% 缩放下重复检查拖影和命中位置。无需 sudo 运行测试。
 - **Wayland：** 测试关闭 XWayland。GNOME 46 使用嵌套会话检查跟随、拖球、穿透、快速点击、滚轮、焦点、暂停、试玩、卡死保护和退出；包测试还验证首次授权和切换主题。GNOME 50 使用无头合成器、虚拟显示器和虚拟指针检查启动、点击穿透、拖球、暂停、恢复及退出。日志和 GNOME 46 截图位于 `test-output/wayland/`。
-- **范围：** 音量和静音通知另用 PipeWire 虚拟输出测试。实体多屏、分数缩放、不同显卡驱动及真实 Plasma 会话仍需验证。
+- **范围：** 音量和静音通知另用 PipeWire 虚拟输出测试。GNOME 46 嵌套会话另测了 150% / 200% 下的定位点、找回球和拖动。实体多屏、混合缩放、不同显卡驱动及真实 Plasma 会话仍需验证。
 
 Windows 请先退出桌面实例，再运行 `dist\CatCursor.exe --test`，保持测试窗口可见。两端的截图和结果保存在 `test-output/`。如需额外检查 Windows 桌面命中，请重新启动普通实例、打开毛线球并露出部分桌面：
 

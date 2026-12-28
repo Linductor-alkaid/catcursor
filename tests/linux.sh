@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 export app="${1:-./dist/catcursor}"
 export HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache"
 export XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
-export GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true NO_AT_BRIDGE=1
+export GDK_SCALE=${CATCURSOR_TEST_SCALE:-1} LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true NO_AT_BRIDGE=1
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 mkdir -p "$tmp/catcursor"
 printf 'black\n0\n1\n100\n1\n' >"$tmp/catcursor/settings.txt"
@@ -17,6 +17,7 @@ compositor=$!
 trap 'kill "$compositor" 2>/dev/null || true' EXIT
 sleep 0.5
 if [ "$app" = ./dist/catcursor ]; then "$app" --test; fi
+GDK_SCALE=1 /usr/bin/python3 tests/trails.py background
 "$app" &
 pid=$!
 trap 'kill "$pid" "$compositor" 2>/dev/null || true' EXIT
@@ -29,7 +30,12 @@ done
 # In bare Xvfb, xdotool distinguishes the input-shaped popup from the root.
 window() { xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p'; }
 xdotool mousemove 240 240
-sleep .2
+sleep .6
+GDK_SCALE=1 /usr/bin/python3 tests/trails.py pet
+# Sweep away from the initial work area without touching the ball.
+for x in $(seq 260 40 1220); do xdotool mousemove "$x" 240; sleep .012; done
+sleep .6
+GDK_SCALE=1 /usr/bin/python3 tests/trails.py cleared
 background=$(window)
 "$app" --recall
 sleep .4
@@ -63,5 +69,5 @@ sleep 1
 "$app" --active
 "$app" --exit
 wait "$pid"
-echo 'X11 input, drag, Ctrl bypass, hotkey and IPC passed'
+echo 'X11 trail check, input, drag, Ctrl bypass, hotkey and IPC passed'
 TEST

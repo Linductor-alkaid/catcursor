@@ -206,6 +206,51 @@ gboolean policy(WebKitWebView *view, WebKitPolicyDecision *decision, WebKitPolic
     webkit_policy_decision_ignore(decision);
     return TRUE;
 }
+// WebKitGTK's Skia ShareableBitmap::paint ignored CompositeOperator::Copy
+// until 2.52.6. Transparent updates accumulate inside its software backing
+// store, before GTK sees the frame. Check the installed library, not the SDK.
+bool needsTransparencyFix() {
+    const auto minor = webkit_get_minor_version();
+    return webkit_get_major_version() == 2 && minor >= 46 &&
+           (minor < 52 || (minor == 52 && webkit_get_micro_version() < 6));
+}
+
+// When GL is also unavailable, bypass that backing store with a transparent
+// snapshot of the WebView itself (never the desktop). Bound in-flight work to
+// one frame and stop requesting frames when GTK unmaps the overlay.
+gboolean snapshotTick(GtkWidget *widget, GdkFrameClock *, gpointer) {
+    static bool pending = false;
+    if (!online || pending) return G_SOURCE_CONTINUE;
+    pending = true;
+    webkit_web_view_get_snapshot(
+        WEBKIT_WEB_VIEW(widget), WEBKIT_SNAPSHOT_REGION_VISIBLE,
+        WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr,
+        [](GObject *object, GAsyncResult *res, gpointer) {
+            pending = false;
+            auto *frame = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(object), res, nullptr);
+            if (!frame) return fail("Cannot render transparent overlay");
+            // Snapshot pixels are already at device resolution, but the returned
+            // Cairo surface has scale 1 even on HiDPI displays.
+            const int scale = gtk_widget_get_scale_factor(GTK_WIDGET(object));
+            cairo_surface_set_device_scale(frame, scale, scale);
+            g_object_set_data_full(object, "cat-frame", frame, [](gpointer data) {
+                cairo_surface_destroy(static_cast<cairo_surface_t *>(data));
+            });
+            gtk_widget_queue_draw(GTK_WIDGET(object));
+        }, nullptr);
+    return G_SOURCE_CONTINUE;
+}
+
+gboolean paintSnapshot(GtkWidget *widget, cairo_t *cr, gpointer) {
+    auto *frame = static_cast<cairo_surface_t *>(g_object_get_data(G_OBJECT(widget), "cat-frame"));
+    if (frame) {
+        cairo_set_source_surface(cr, frame, 0, 0);
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_paint(cr);
+    }
+    return TRUE;
+}
+
 WebKitWebView *create(GtkWidget *window, bool desktop) {
     auto *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr);
     auto *view = WEBKIT_WEB_VIEW(
@@ -216,6 +261,19 @@ WebKitWebView *create(GtkWidget *window, bool desktop) {
     webkit_settings_set_media_playback_requires_user_gesture(options, FALSE);
     webkit_settings_set_allow_file_access_from_file_urls(options, TRUE);
     if (desktop) {
+        // The overlay is almost entirely transparent. Compositing a full
+        // desktop texture on every frame is expensive, especially on HiDPI
+        // and software GL. Keep WebKit's incremental Cairo paint path here;
+        // the standalone viewer retains its normal acceleration policy.
+        const bool affected = needsTransparencyFix();
+        webkit_settings_set_hardware_acceleration_policy(
+            options, affected ? WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS
+                              : WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+        if (affected && webkit_settings_get_hardware_acceleration_policy(options) ==
+                            WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER) {
+            gtk_widget_add_tick_callback(GTK_WIDGET(view), snapshotTick, nullptr, nullptr);
+            g_signal_connect(view, "draw", G_CALLBACK(paintSnapshot), nullptr);
+        }
         GdkRGBA transparent{};
         webkit_web_view_set_background_color(view, &transparent);
         gtk_widget_set_can_focus(GTK_WIDGET(view), FALSE);
@@ -401,6 +459,16 @@ void start() {
     gtk_window_set_skip_pager_hint(window, TRUE);
     gtk_window_set_decorated(window, FALSE);
     gtk_widget_set_app_paintable(layer, TRUE);
+    // App-paintable windows do not erase their background. Clear the GTK
+    // damage clip before drawing the transparent WebView, otherwise painting
+    // transparent pixels OVER the previous frame can leave trails on X11.
+    g_signal_connect(layer, "draw", G_CALLBACK(+[](GtkWidget *, cairo_t *cr, gpointer) -> gboolean {
+                         cairo_save(cr);
+                         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+                         cairo_paint(cr);
+                         cairo_restore(cr);
+                         return FALSE;
+                     }), nullptr);
     gtk_widget_set_visual(layer, gdk_screen_get_rgba_visual(gtk_widget_get_screen(layer)));
     g_signal_connect(layer, "composited-changed", G_CALLBACK(+[](GtkWidget *widget, gpointer) {
                          if (!gdk_screen_is_composited(gtk_widget_get_screen(widget)))

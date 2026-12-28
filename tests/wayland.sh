@@ -84,6 +84,22 @@ echo 'GNOME 50 headless: launch, cursor visibility, clicks, drag, pause, resume 
 HEADLESS
     exit
 fi
+# Optional real Mutter layouts. The nested X11 host forwards stage coordinates;
+# leave GDK_SCALE unset so GTK discovers its own Wayland buffer scale.
+case "${CATCURSOR_TEST_SCALE:-1}" in
+    1) ;;
+    2|1.5)
+        unset GDK_SCALE
+        export MUTTER_DEBUG_DUMMY_MODE_SPECS=1920x1200
+        export MUTTER_DEBUG_DUMMY_MONITOR_SCALES=$CATCURSOR_TEST_SCALE
+        if [ "$CATCURSOR_TEST_SCALE" = 1.5 ]; then
+            gsettings set org.gnome.mutter experimental-features "['scale-monitor-framebuffer']"
+        fi
+        gsettings set org.gnome.shell enabled-extensions "['catcursor@local']"
+        printf 'black\n0\n1\n100\n2\n' > "$tmp/config/catcursor/settings.txt"
+        ;;
+    *) echo 'Use CATCURSOR_TEST_SCALE=1, 1.5 or 2'; exit 1 ;;
+esac
 # Only instrument the private test copy. Mark the frame when a fast click and
 # scroll have reached the real WebKit controller, not just the Shell observer.
 cat >>"$client/web/app.js" <<'JS'
@@ -103,7 +119,7 @@ cat >>"$client/web/app.js" <<'JS'
 }
 JS
 # Do not activate desktop/session services belonging to the real user.
-dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a -s '-screen 0 1440x920x24' sh -eu <<'TEST'
+dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a -s '-screen 0 2048x1280x24' sh -eu <<'TEST'
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 log=test-output/wayland/shell.log
 gnome-shell --sm-disable --wayland --nested --no-x11 --wayland-display=cat-test >"$log" 2>&1 &
@@ -130,6 +146,31 @@ sleep 4
 kill -0 "$shell"
 xdotool mousemove 320 300 key Escape
 sleep .5
+if [ "${CATCURSOR_TEST_SCALE:-1}" != 1 ]; then
+    timeout 10 "$app"
+    status 0
+    # Both layouts use 2x GTK buffers. Only the 200% session uses physical
+    # stage coordinates. Check the far corner, then drag from the work area center.
+    if [ "$CATCURSOR_TEST_SCALE" = 2 ]; then
+        x=1570 y=960 center=960 floor=632
+    else
+        x=1060 y=640 center=640 floor=416
+    fi
+    export x y center floor
+    xdotool mousemove "$x" "$y" sleep .7
+    "$app" --recall
+    sleep .6
+    shot scaled
+    xdotool mousemove "$center" "$floor" sleep .3 mousedown 1 sleep .4
+    for dx in $(seq 20 20 300); do xdotool mousemove $((center+dx)) "$floor"; sleep .05; done
+    sleep .5
+    shot scaled-drag
+    xdotool mouseup 1
+    "$app" --exit
+    status 1
+    echo "GNOME 46 scale $CATCURSOR_TEST_SCALE: pointer, recall and drag passed"
+    exit
+fi
 /usr/bin/python3 tests/wayland.py target >"$HOME/events" &
 target=$!
 sleep 1

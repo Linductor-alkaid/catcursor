@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -73,6 +74,8 @@ export default class CatCursor extends Extension {
             });
             this._connect(global.display, 'window-created', (_display, win) => this._map(win));
             this._connect(global.window_manager, 'map', (_wm, actor) => this._map(actor.meta_window));
+            this._theme = St.ThemeContext.get_for_stage(global.stage);
+            this._connect(this._theme, 'notify::scale-factor', () => this._layout());
             this._connect(global.display, 'workareas-changed', () => this._layout());
             this._connect(Main.layoutManager, 'monitors-changed', () => this._layout());
             this._monitor = global.backend.get_core_idle_monitor();
@@ -126,6 +129,7 @@ export default class CatCursor extends Extension {
         if (this._window) this._window.disconnect(this._unmanaged);
         this._window = null;
         this._client = null;
+        this._theme = null;
         this._tracker = null;
         this._seat = null;
         if (terminate) child.send_signal(15);
@@ -156,14 +160,22 @@ export default class CatCursor extends Extension {
 
     _layout() {
         const [width, height] = global.display.get_size();
+        // Mutter's physical layout uses stage pixels (e.g. 1920x1200 at
+        // 200%); fractional scaling uses logical stage coordinates already.
+        // Use Shell's UI scale, not the GTK buffer scale (2 at both 150% and 200%).
+        const scale = this._theme.scale_factor;
+        this._scale = scale;
         const work = global.workspace_manager.get_active_workspace();
         const areas = Main.layoutManager.monitors.flatMap(({index}) => {
             const r = work.get_work_area_for_monitor(index);
-            return [r.x, r.y, r.width, r.height];
+            const x = Math.round(r.x / scale), y = Math.round(r.y / scale);
+            return [x, y, Math.round((r.x + r.width) / scale) - x,
+                Math.round((r.y + r.height) / scale) - y];
         });
         if (!areas.length) return;
         this._window?.move_resize_frame(true, 0, 0, width, height);
-        this._send(`layout ${width} ${height} ${areas.join(' ')}`);
+        this._last = '';
+        this._send(`layout ${Math.ceil(width / scale)} ${Math.ceil(height / scale)} ${areas.join(' ')}`);
     }
 
     // Bound the queue and use async writes: a stalled renderer must never block Shell.
@@ -241,6 +253,11 @@ export default class CatCursor extends Extension {
         }
     }
 
+    _move(x, y, ctrl) {
+        // Button edges and sampled motion must agree, even at odd stage pixels.
+        return `move ${Math.floor(x / this._scale)} ${Math.floor(y / this._scale)} ${ctrl ? 1 : 0}`;
+    }
+
     _poll() {
         if (!this._active()) {
             this._unwatch();
@@ -271,11 +288,14 @@ export default class CatCursor extends Extension {
         const desktop = actor?.meta_window.get_window_type() === Meta.WindowType.DESKTOP ||
             (!actor && y >= Main.panel.height);
         const ctrl = mask & Clutter.ModifierType.CONTROL_MASK;
-        const line = `move ${Math.round(x)} ${Math.round(y)} ${ctrl ? 1 : 0} ${desktop ? 1 : 0}`;
+        const line = `${this._move(x, y, ctrl)} ${desktop ? 1 : 0}`;
         if (line !== this._last) this._send(line);
         this._last = line;
         const [hx, hy] = this._tracker.get_hot();
-        this._cursor(this._mode > 0 && target && !Main.panel.contains(target) && hx <= 5 && hy <= 5);
+        // Hotspots are sprite pixels, not stage units. A normal 48px arrow
+        // can have a 6px offset that represents only 3 logical pixels.
+        const arrow = Math.max(hx, hy) * this._tracker.get_scale() <= 5 * this._scale;
+        this._cursor(this._mode > 0 && target && !Main.panel.contains(target) && arrow);
     }
 
     // On Mutter 46 a Wayland client can consume an event before the stage's
@@ -302,7 +322,7 @@ export default class CatCursor extends Extension {
     _event(event, type) {
         const [x, y] = event.get_coords();
         const ctrl = event.get_state() & Clutter.ModifierType.CONTROL_MASK;
-        this._last = `move ${Math.round(x)} ${Math.round(y)} ${ctrl ? 1 : 0}`;
+        this._last = this._move(x, y, ctrl);
         this._send(this._last);
         if (type === Clutter.EventType.SCROLL) {
             const dir = event.get_scroll_direction();

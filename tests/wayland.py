@@ -24,7 +24,10 @@ def target():
 
 def check(name):
     from PIL import ImageGrab
-    image = ImageGrab.grab(xdisplay=os.environ['DISPLAY']).crop((0, 0, 800, 600))
+    image = ImageGrab.grab(xdisplay=os.environ['DISPLAY'])
+    scaled = name.startswith('scaled')
+    if not scaled:
+        image = image.crop((0, 0, 800, 600))
     image.save(f'test-output/wayland/{name}.png')
 
     def pixels(x, y, predicate):
@@ -37,7 +40,16 @@ def check(name):
     def black(r, g, b):
         return max(r, g, b) < 35
 
-    if name == 'theme':
+    if scaled:
+        x, y, center, floor = (int(os.environ[key]) for key in ('x', 'y', 'center', 'floor'))
+        if name == 'scaled':
+            assert pixels(x, y, black) > 800, 'pet missed lower-right pointer'
+            assert black(*image.getpixel((x, y))), 'aim dot missed pointer'
+            assert pixels(center, floor, gold) > 500, 'wrong scaled work area'
+        else:
+            assert pixels(center, floor, gold) < 200, 'ball did not leave center'
+            assert pixels(center + 300, floor, gold) > 350, 'scaled drag missed pointer'
+    elif name == 'theme':
         cursor = image.crop((318, 297, 344, 324))
         assert sum(black(*rgb) for rgb in cursor.getdata()) > 120, 'no cat-shaped GTK cursor'
     elif name == 'recall':

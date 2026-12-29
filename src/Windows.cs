@@ -17,8 +17,23 @@ internal static class Win
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
     [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(IntPtr hWnd,int flags);
+    [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+    static IntPtr sessionWindow;
+    // Register for session unlock notifications. The registration is owned by
+    // the window, so it must be removed before that window is destroyed; a
+    // failed registration is logged once so a missing unlock notification can
+    // be diagnosed.
     public static void WatchSession(IntPtr window) {
-        try {WTSRegisterSessionNotification(window,0);} catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
+        try {
+            if(WTSRegisterSessionNotification(window,0))sessionWindow=window;
+            else Program.Log("WTSRegisterSessionNotification failed: "+Marshal.GetLastWin32Error());
+        } catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
+    }
+    public static void UnwatchSession() {
+        IntPtr window=sessionWindow;
+        sessionWindow=IntPtr.Zero;
+        if(window==IntPtr.Zero)return;
+        try {WTSUnRegisterSessionNotification(window);} catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
     }
     [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr window,bool enabled);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
@@ -196,6 +211,9 @@ internal sealed class Surface : Form
     public void Commit() {device.Commit();}
     public void Release()
     {
+        // The session notification is tied to this window: unregister before
+        // the handle is destroyed.
+        Win.UnwatchSession();
         if(Visual!=null) Marshal.ReleaseComObject(Visual);
         if(target!=null) Marshal.ReleaseComObject(target);
         if(device!=null) Marshal.ReleaseComObject(device);

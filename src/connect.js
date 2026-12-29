@@ -1,6 +1,51 @@
 {
   let lastBall = "", heartbeat = 0;
   const emit = Host.send;
+  // High-refresh displays drive the shared animation loop at 120/144+ fps,
+  // re-rasterizing the full-screen transparent overlay every frame for clips
+  // and physics authored for 60 Hz. Run every Nth vsync instead: 72 fps on
+  // 144 Hz, 60 on 120/240 Hz, while sleeping pets ease to ~30 fps and shell
+  // panels to ~24 fps (the cursor sprite cadence, and its overlay is hidden).
+  // Skipping whole vsyncs keeps frame intervals uniform, and real timestamps
+  // pass through so speeds and motion are identical to a native 60 Hz display.
+  if (Host.desktop || window.chrome?.webview) {
+    const nativeRaf = window.requestAnimationFrame.bind(window);
+    const callbacks = new Map();
+    let raf = 0, ids = 0, hz = 60, winStart = 0, winTicks = 0, sinceRun = 0;
+    const pace = () => {
+      const normal = hz > 90 ? Math.max(2, Math.round(hz / 60)) : 1;
+      if (!Host.desktop) return normal;
+      if (Host.panel) return Math.max(normal, Math.ceil(hz / 24));
+      return lq === "sleep" ? Math.max(normal, Math.round(hz / 30)) : normal;
+    };
+    const pump = () => {
+      raf = nativeRaf(ts => {
+        raf = 0;
+        if (!winStart || ts < winStart) { winStart = ts; winTicks = 0; }
+        winTicks++;
+        const span = ts - winStart;
+        if (span >= 500) {
+          const measured = winTicks * 1000 / span;
+          if (measured >= 20 && measured <= 1000) hz = measured;
+          winStart = ts; winTicks = 0;
+        }
+        if (++sinceRun < pace()) { pump(); return; }
+        sinceRun = 0;
+        const batch = callbacks, list = [];
+        for (const cb of batch.values()) list.push(cb);
+        batch.clear();
+        for (const cb of list) cb(ts);
+        if (batch.size && !raf) pump();
+      });
+    };
+    window.requestAnimationFrame = cb => {
+      const id = ++ids;
+      callbacks.set(id, cb);
+      if (!raf) pump();
+      return id;
+    };
+    window.cancelAnimationFrame = id => { callbacks.delete(id); };
+  }
   let areas=[], pulse=0;
   // The physics model stores ground depth, while the host uses screen pixels.
   function translateBall(dx,dy) {

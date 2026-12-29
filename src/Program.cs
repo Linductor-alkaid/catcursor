@@ -106,11 +106,12 @@ internal sealed class Program : ApplicationContext
             backdrop=new Form{Text="Cat Cursor · Test Card",FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(40,60,1050,670),BackColor=Color.FromArgb(190,213,219)};
             backdrop.Show();
         }
-        surface.Attach();
+        surface.Attach(Log);
         surface.Show();
         Win.EnableWindow(surface.Handle,false);
         surface.Toggle=Toggle;
         surface.Resized=Resize;
+        surface.Resumed=()=>recovery.ScheduleWake(Environment.TickCount);
         Resize();
         if(!test) {
             foreach(string name in new[]{"exit","toggle","show","active","recall"})
@@ -152,6 +153,15 @@ internal sealed class Program : ApplicationContext
             if(disposed)return;
             layer=await env.CreateCoreWebView2CompositionControllerAsync(surface.Handle);
             layer.DefaultBackgroundColor=Color.Transparent;
+            // Own the rasterization scale explicitly: in composition hosting
+            // WebView2 does not follow monitor DPI changes reliably by itself.
+            // Scale, bounds mode and bounds are kept in one place (SyncOverlay)
+            // and re-asserted after DPI/display changes and resume from standby
+            // or lock, so CSS pixels, pointer coordinates and the composed
+            // pixels always share the same space.
+            layer.BoundsMode=CoreWebView2BoundsMode.UseRawPixels;
+            layer.ShouldDetectMonitorScaleChanges=false;
+            layer.RasterizationScale=Win.Scale(surface.Handle);
             layer.Bounds=surface.ClientRectangle;
             layer.RootVisualTarget=surface.Visual;
             layer.IsVisible=true;
@@ -195,6 +205,8 @@ internal sealed class Program : ApplicationContext
             if(message.StartsWith("error ")){Fail(new Exception(message));return;}
             if(message=="ready"){
                 if(desktop) {
+                    pageDpr=0;pageW=pageH=0;
+                    recovery.ResetRetries();
                     Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
                     online=true;shown=true;alive=Environment.TickCount;
                     Send(Settings); Send("size "+scale);
@@ -210,8 +222,9 @@ internal sealed class Program : ApplicationContext
                 coat=a[1];sound=a[2]=="1";Save();Send(Settings);
             }
             if(!desktop)return;
-            if(a[0]=="alive"){
+            if(a[0]=="alive" && a.Length>=3){
                 alive=Environment.TickCount;
+                if(a.Length>=6)UpdatePageView(a[3],a[4],a[5]);
                 if(a[2]=="1"&&!attached){attached=true;if(input!=null)input.Reset();}
             }
             if(a[0]=="badge" && a.Length==3 && Coats.Contains(a[1])){
@@ -252,11 +265,63 @@ internal sealed class Program : ApplicationContext
         RefreshActive();
         yarn=true;PlaceYarn(true);Save();
     }
-    void Resize()
+    // Last layout state reported by the page (devicePixelRatio and CSS
+    // viewport size). Used to notice when the WebView's compositor and the
+    // page disagree after a display/DPI/power transition.
+    double pageDpr;
+    int pageW,pageH;
+    readonly OverlayRecovery recovery=new OverlayRecovery();
+    void UpdatePageView(string dpr,string w,string h) {
+        double d; int iw,ih;
+        if(double.TryParse(dpr,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out d)
+            && d>0 && !double.IsInfinity(d) && int.TryParse(w,out iw) && int.TryParse(h,out ih) && iw>0 && ih>0){
+            pageDpr=d;pageW=iw;pageH=ih;
+            recovery.Heartbeat();
+        }
+    }
+    // Re-apply bounds mode, scale and bounds together. In composition hosting
+    // WebView2 does not track monitor scale changes itself, and after a DPI or
+    // display change a scale write alone does not make it re-lay out content
+    // whose bounds are unchanged (the page keeps stale layout sizes and the
+    // visual stays at the old scale). Re-asserting the bounds makes WebView2
+    // re-lay out the page with the current scale; forceLayout additionally
+    // bounces the height by one pixel so even an equal-rect write is seen as a
+    // size change.
+    void SyncOverlay(bool forceLayout)
     {
+        if(layer==null)return;
+        var rect=surface.ClientRectangle;
+        double scale=Win.Scale(surface.Handle);
+        layer.BoundsMode=CoreWebView2BoundsMode.UseRawPixels;
+        bool scaleChanged=Math.Abs(layer.RasterizationScale-scale)>0.0005;
+        if(scaleChanged)layer.RasterizationScale=scale;
+        layer.Bounds=rect;
+        if(forceLayout){
+            layer.Bounds=new Rectangle(rect.X,rect.Y,rect.Width,Math.Max(1,rect.Height-1));
+            layer.Bounds=rect;
+        }
+        layer.NotifyParentWindowPositionChanged();
+        surface.Commit();
+    }
+    bool OverlayOutOfSync()
+    {
+        if(layer==null)return false;
+        double scale=Win.Scale(surface.Handle);
+        if(Math.Abs(layer.RasterizationScale-scale)>0.001)return true;
+        if(pageDpr>0) {
+            if(Math.Abs(pageDpr-scale)>0.01)return true;
+            var rect=surface.ClientRectangle;
+            if(Math.Abs(pageW-rect.Width/scale)>1.5 || Math.Abs(pageH-rect.Height/scale)>1.5)return true;
+        }
+        return false;
+    }
+    void Resize(){Resize(false);}
+    void Resize(bool forceLayout)
+    {
+        recovery.ResetRetries();
         var rect=test?new Rectangle(40,60,1050,670):SystemInformation.VirtualScreen;
         Win.SetWindowPos(surface.Handle,new IntPtr(-1),rect.Left,rect.Top,rect.Width,rect.Height,0x10);
-        if(layer!=null){layer.Bounds=surface.ClientRectangle;layer.NotifyParentWindowPositionChanged();surface.Commit();}
+        SyncOverlay(forceLayout);
         Win.PassThroughProxy(browserPid,surface.Bounds);
         if(input!=null)input.Screen=surface.Bounds;
         if(online)SendWorkAreas();
@@ -271,7 +336,7 @@ internal sealed class Program : ApplicationContext
             shown=visible;
             input.Suspend();
             layer.IsVisible=shown;surface.Visible=shown;
-            if(shown){Resize();Send("resume");alive=Environment.TickCount;}
+            if(shown){Resize(recovery.TakeWake(Environment.TickCount));Send("resume");alive=Environment.TickCount;}
         }
         bool healthy=shown && unchecked(Environment.TickCount-alive)<1600;
         if(healthy&&!menuOpen&&attached) input.Active=true;
@@ -294,7 +359,13 @@ internal sealed class Program : ApplicationContext
     void Tick(object sender,EventArgs args)
     {
         if(test||!online||disposed)return;
-        if(shown && frames%60==0)Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
+        // Re-read the full desktop after wake. Leave hidden overlays pending
+        // until RefreshActive shows them again.
+        if(shown && recovery.TakeWake(Environment.TickCount))Resize(true);
+        if(shown && frames%60==0) {
+            Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
+            if(recovery.NeedsLayout(Environment.TickCount,OverlayOutOfSync()))SyncOverlay(true);
+        }
         else if(shown && frames%6==0)Win.AssertTopmost(surface.Handle,browserPid);
         if(++frames%5==1) {
             if(signals["exit"].WaitOne(0)){ExitThread();return;}

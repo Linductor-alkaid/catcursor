@@ -16,7 +16,40 @@ internal static class Win
     [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CursorState cursor);
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+    [DllImport("wtsapi32.dll",SetLastError=true)] static extern bool WTSRegisterSessionNotification(IntPtr hWnd,int flags);
+    [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+    static IntPtr sessionWindow;
+    // Register for session unlock notifications. The registration is owned by
+    // the window, so it must be removed before that window is destroyed; a
+    // failed registration is logged once so a missing unlock notification can
+    // be diagnosed.
+    public static void WatchSession(IntPtr window,Action<string> log) {
+        try {
+            if(WTSRegisterSessionNotification(window,0))sessionWindow=window;
+            else {
+                int error=Marshal.GetLastWin32Error();
+                log("WTSRegisterSessionNotification failed: "+error);
+            }
+        } catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
+    }
+    public static void UnwatchSession() {
+        IntPtr window=sessionWindow;
+        sessionWindow=IntPtr.Zero;
+        if(window==IntPtr.Zero)return;
+        try {WTSUnRegisterSessionNotification(window);} catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
+    }
     [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr window,bool enabled);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
+    // DPI scale of the window, matching the scale used for the overlay's
+    // pointer coordinates. Missing on pre-1607 Windows, where 96 DPI is assumed.
+    public static double Scale(IntPtr window)
+    {
+        try {
+            uint dpi=GetDpiForWindow(window);
+            if(dpi!=0)return dpi/96.0;
+        } catch(EntryPointNotFoundException){}
+        return 1;
+    }
     [StructLayout(LayoutKind.Sequential)]
     public struct CursorState { public int size,flags; public IntPtr cursor; public Point position; }
 
@@ -58,19 +91,21 @@ internal static class Win
     // A newly shown topmost window (toasts, taskbar thumbnails, tooltips)
     // joins the top of the topmost band, above our overlay, while our window
     // keeps WS_EX_TOPMOST. Walk the z-order above the surface and re-raise it
-    // when another app's visible topmost window slipped on top. Windows of
-    // this process (yarn target) and the WebView browser are ignored, and
-    // higher-band shell surfaces (Start, Quick Settings) stay above by design.
+    // when another app's visible window slipped on top. Every visible window
+    // above the surface counts, not only topmost ones: WS_EX_TOPMOST alone
+    // does not keep the overlay in the topmost band, so after a shell z-order
+    // shuffle (Show Desktop, session switch) the first window above it can be
+    // an ordinary window while the style bit is still set, and that state must
+    // be repaired as well. Windows of this process (yarn target) and the
+    // WebView browser are ignored.
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-    static bool CoveredByTopmost(IntPtr surface,uint browser)
+    static bool CoveredByWindow(IntPtr surface,uint browser)
     {
         uint self;
         GetWindowThreadProcessId(surface,out self);
         for(IntPtr w=GetWindow(surface,3);w!=IntPtr.Zero;w=GetWindow(w,3)) {
             if(!IsWindowVisible(w))continue;
-            int style=GetWindowLong(w,-20);
-            if((style&8)==0)break; // visible normal window: topmost band ends here
             uint pid;
             GetWindowThreadProcessId(w,out pid);
             if(pid==self || (browser!=0 && pid==browser))continue;
@@ -80,7 +115,7 @@ internal static class Win
     }
     public static void AssertTopmost(IntPtr surface,uint browser)
     {
-        if((GetWindowLong(surface,-20)&8)==0 || CoveredByTopmost(surface,browser))
+        if((GetWindowLong(surface,-20)&8)==0 || CoveredByWindow(surface,browser))
             SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
     }
 
@@ -107,6 +142,7 @@ internal sealed class Surface : Form
     public Action Toggle;
     public Action<IntPtr> RawMouse;
     public Action Resized;
+    public Action Resumed;
     public Surface()
     {
         Text="Cat Cursor · Desktop";
@@ -133,12 +169,21 @@ internal sealed class Surface : Form
         if(m.Msg==0x21){m.Result=(IntPtr)3;return;}
         if(m.Msg==0x84) { m.Result=new IntPtr(-1); return; }
         if(m.Msg==0x312 && Toggle!=null) { Toggle();return; }
+        // Resume from standby and session unlock: display/DPI state is
+        // re-negotiated while the process is frozen, so let the host re-assert
+        // the overlay scale and bounds once things settle.
+        if(m.Msg==0x218 && Resumed!=null) {
+            long reason=m.WParam.ToInt64();
+            if(reason==0x6 || reason==0x7 || reason==0x12)Resumed();
+        }
+        if(m.Msg==0x2B1 && Resumed!=null && m.WParam.ToInt64()==0x8)Resumed();
         base.WndProc(ref m);
         if((m.Msg==0x7e || m.Msg==0x2e0) && Resized!=null) BeginInvoke(Resized);
     }
-    public void Attach()
+    public void Attach(Action<string> log)
     {
         Win.SetLayeredWindowAttributes(Handle,0,255,2);
+        Win.WatchSession(Handle,log);
         var guid=typeof(Win.Device).GUID;
         Win.DCompositionCreateDevice(IntPtr.Zero,ref guid,out device);
         device.CreateTargetForHwnd(Handle,true,out target);
@@ -148,6 +193,9 @@ internal sealed class Surface : Form
     public void Commit() {device.Commit();}
     public void Release()
     {
+        // The session notification is tied to this window: unregister before
+        // the handle is destroyed.
+        Win.UnwatchSession();
         if(Visual!=null) Marshal.ReleaseComObject(Visual);
         if(target!=null) Marshal.ReleaseComObject(target);
         if(device!=null) Marshal.ReleaseComObject(device);

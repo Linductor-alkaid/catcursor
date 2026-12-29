@@ -74,7 +74,12 @@ internal static class Win
     // higher-band shell surfaces (Start, Quick Settings) stay above by design.
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-    static bool CoveredByTopmost(IntPtr surface,uint browser)
+    // Topmost window of another process that is actually covering the overlay,
+    // or zero. Tiny helper windows (IME/GDI+ hooks, shell staging windows,
+    // 1x1 ghosts) can never hide the pet, and shell surfaces in higher
+    // z-order bands (tooltips) stay above by design, so neither is treated
+    // as coverage worth fighting.
+    static IntPtr TopmostCover(IntPtr surface,uint browser)
     {
         uint self;
         GetWindowThreadProcessId(surface,out self);
@@ -85,14 +90,30 @@ internal static class Win
             uint pid;
             GetWindowThreadProcessId(w,out pid);
             if(pid==self || (browser!=0 && pid==browser))continue;
-            return true;
+            NativeRect r;
+            if(!GetWindowRect(w,out r) || r.right-r.left<24 || r.bottom-r.top<24)continue;
+            return w;
         }
-        return false;
+        return IntPtr.Zero;
     }
+    static IntPtr blockedBy;
+    static int blockedAt;
     public static void AssertTopmost(IntPtr surface,uint browser)
     {
-        if((GetWindowLong(surface,-20)&8)==0 || CoveredByTopmost(surface,browser))
+        if((GetWindowLong(surface,-20)&8)==0) {
             SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
+            return;
+        }
+        IntPtr cover=TopmostCover(surface,browser);
+        if(cover==IntPtr.Zero)return;
+        // If re-raising did not lift the overlay above a window (it lives in a
+        // higher band we cannot pass, such as shell tooltips), back off for a
+        // while instead of calling SetWindowPos on every check.
+        if(cover==blockedBy && unchecked(Environment.TickCount-blockedAt)<2000)return;
+        SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
+        IntPtr left=TopmostCover(surface,browser);
+        blockedBy=left;
+        if(left!=IntPtr.Zero)blockedAt=Environment.TickCount;
     }
 
     // Only the first entries of each DirectComposition vtable are needed.

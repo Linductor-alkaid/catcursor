@@ -4,21 +4,51 @@
   // High-refresh displays drive the shared animation loop at 120/144+ fps,
   // re-rasterizing the full-screen transparent overlay every frame for clips
   // and physics authored for 60 Hz. Run every Nth vsync instead: 72 fps on
-  // 144 Hz, 60 on 120/240 Hz, while sleeping pets ease to ~30 fps and shell
-  // panels to ~24 fps (the cursor sprite cadence, and its overlay is hidden).
-  // Skipping whole vsyncs keeps frame intervals uniform, and real timestamps
-  // pass through so speeds and motion are identical to a native 60 Hz display.
+  // 144 Hz, 60 on 120/240 Hz. Skipping whole vsyncs keeps frame intervals
+  // uniform, and real timestamps pass through so speeds and motion are
+  // identical to a native 60 Hz display.
+  //
+  // Every presented frame also costs the renderer, the GPU process and the
+  // desktop compositor (DWM) a fixed slice of CPU regardless of canvas size,
+  // so the full rate is only used while something is actually happening. A
+  // stationary pet settles to 30 fps (standing, sitting, lying down, waking)
+  // and sleeps at 20 fps, the slowest rate that still keeps animation speed
+  // exact under the page's 50 ms frame-step clamp. Pointer/settings input,
+  // the pet easing to a stop, a rolling yarn ball and every other state keep
+  // the full rate, and a calm -> active switch takes effect on the next vsync.
+  let hot = () => {};
   if (Host.desktop || window.chrome?.webview) {
     const nativeRaf = window.requestAnimationFrame.bind(window);
     const callbacks = new Map();
-    let raf = 0, ids = 0, hz = 60, winStart = 0, winTicks = 0, sinceRun = 0;
+    let raf = 0, timer = 0, ids = 0, hz = 60, winStart = 0, winTicks = 0, sinceRun = 0;
+    let hotUntil = 0, calm = false;
+    // While calm the vsync loop is left entirely: Chromium does frame
+    // scheduling work for every requestAnimationFrame tick even when the
+    // callback skips the frame, so a plain timer drives the few frames instead.
+    // Timers jitter by several ms and Chromium coalesces them, so the delay is
+    // trimmed and the slowest gap kept at the page's 50 ms step clamp.
+    const calmDelay = p => Math.max(12, Math.min(1000 * p / hz - 8, 40));
     const pace = () => {
       const normal = hz > 90 ? Math.max(2, Math.round(hz / 60)) : 1;
-      if (!Host.desktop) return normal;
-      if (Host.panel) return Math.max(normal, Math.ceil(hz / 24));
-      return lq === "sleep" ? Math.max(normal, Math.round(hz / 30)) : normal;
+      if (!Host.desktop) { calm = false; return normal; }
+      if (Host.panel) { calm = false; return Math.max(normal, Math.ceil(hz / 24)); }
+      if (performance.now() < hotUntil) { calm = false; return normal; }
+      if (lq === "sleep") { calm = true; return Math.max(normal, Math.round(hz / 20)); }
+      if (lq === "idle" || lq === "sit" || lq === "lieDown" || lq === "wake") {
+        calm = true;
+        return Math.max(normal, Math.round(hz / 30));
+      }
+      calm = false;
+      return normal;
+    };
+    const fire = ts => {
+      const batch = callbacks, list = [];
+      for (const cb of batch.values()) list.push(cb);
+      batch.clear();
+      for (const cb of list) cb(ts);
     };
     const pump = () => {
+      if (raf) return;
       raf = nativeRaf(ts => {
         raf = 0;
         if (!winStart || ts < winStart) { winStart = ts; winTicks = 0; }
@@ -29,24 +59,46 @@
           if (measured >= 20 && measured <= 1000) hz = measured;
           winStart = ts; winTicks = 0;
         }
-        if (++sinceRun < pace()) { pump(); return; }
+        const p = pace();
+        if (calm) {
+          if (!timer) timer = setTimeout(calmTick, calmDelay(p));
+          return;
+        }
+        if (++sinceRun < p) { pump(); return; }
         sinceRun = 0;
-        const batch = callbacks, list = [];
-        for (const cb of batch.values()) list.push(cb);
-        batch.clear();
-        for (const cb of list) cb(ts);
-        if (batch.size && !raf) pump();
+        fire(ts);
+        if (callbacks.size && !raf) pump();
       });
+    };
+    const calmTick = () => {
+      timer = 0;
+      const p = pace();
+      if (calm) {
+        fire(performance.now());
+        if (calm && callbacks.size && !timer && !raf) timer = setTimeout(calmTick, calmDelay(p));
+        return;
+      }
+      sinceRun = 1e9; // became active again: present on the next vsync
+      pump();
+    };
+    hot = ms => {
+      hotUntil = Math.max(hotUntil, performance.now() + ms);
+      if (calm) {
+        calm = false;
+        if (timer) { clearTimeout(timer); timer = 0; }
+        sinceRun = 1e9;
+        pump();
+      }
     };
     window.requestAnimationFrame = cb => {
       const id = ++ids;
       callbacks.set(id, cb);
-      if (!raf) pump();
+      if (!raf && !timer && !calm) pump();
       return id;
     };
     window.cancelAnimationFrame = id => { callbacks.delete(id); };
   }
-  let areas=[], pulse=0;
+  let areas=[], pulse=0, petX=NaN, petY=NaN, petS=NaN, ballX=NaN, ballY=NaN;
   // The physics model stores ground depth, while the host uses screen pixels.
   function translateBall(dx,dy) {
     const b=oA.b, dz=dy/VA;
@@ -125,6 +177,19 @@
   }
   Host.frame = () => {
     const now = performance.now();
+    // Keep the full rate only while something visibly changes on screen:
+    // intro/loading animation, the pet being placed or easing to a stop, and
+    // the yarn ball rolling or being dragged.
+    if (l.on || xq > 0) hot(200);
+    if (ZA) {
+      if (Math.abs(ZA.x - petX) > 0.01 || Math.abs(ZA.y - petY) > 0.01 || ZA.scale !== petS) hot(140);
+      petX = ZA.x; petY = ZA.y; petS = ZA.scale;
+    } else petX = petY = petS = NaN;
+    const center = oA.center(), ratio = devicePixelRatio;
+    if (Host.yarn && nA) {
+      if (Math.abs(center.x - ballX) > 0.01 || Math.abs(center.y - ballY) > 0.01) hot(140);
+      ballX = center.x; ballY = center.y;
+    } else ballX = ballY = NaN;
     if(Host.panel)cursorFrame(now,ZA);
     else if(Host.aim && ZA){
       const {x,y}=ZA.hotspot;
@@ -136,7 +201,6 @@
       heartbeat = now;
       emit("alive " + lq + " " + +nA);
     }
-    const center = oA.center(), ratio = devicePixelRatio;
     if(Host.yarn && now<pulse)highlight(center,now);
     const pixels = n => Math.round(n * ratio);
     const ball = !Host.yarn || !nA ? "-" : [
@@ -147,6 +211,7 @@
   };
   function handle(raw) {
     const [cmd, arg, val, btn, buttons, ctrl] = raw.split(" ");
+    hot(cmd==="move"||cmd==="down"||cmd==="up"||cmd==="cancel"||cmd==="wheel" ? 320 : 1600);
     switch(cmd) {
       case "move": case "down": case "up": case "cancel":
         document.body.dispatchEvent(new PointerEvent("pointer"+cmd, {

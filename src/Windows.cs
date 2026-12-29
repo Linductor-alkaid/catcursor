@@ -73,9 +73,13 @@ internal static class Win
     // A newly shown topmost window (toasts, taskbar thumbnails, tooltips)
     // joins the top of the topmost band, above our overlay, while our window
     // keeps WS_EX_TOPMOST. Walk the z-order above the surface and re-raise it
-    // when another app's visible topmost window slipped on top. Windows of
-    // this process (yarn target) and the WebView browser are ignored, and
-    // higher-band shell surfaces (Start, Quick Settings) stay above by design.
+    // when another app's visible window slipped on top. Every visible window
+    // above the surface counts, not only topmost ones: WS_EX_TOPMOST alone
+    // does not keep the overlay in the topmost band, so after a shell z-order
+    // shuffle (Show Desktop, session switch) the first window above it can be
+    // an ordinary window while the style bit is still set, and that state must
+    // be repaired as well. Windows of this process (yarn target) and the
+    // WebView browser are ignored.
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     static bool CoveredByTopmost(IntPtr surface,uint browser)
@@ -84,8 +88,6 @@ internal static class Win
         GetWindowThreadProcessId(surface,out self);
         for(IntPtr w=GetWindow(surface,3);w!=IntPtr.Zero;w=GetWindow(w,3)) {
             if(!IsWindowVisible(w))continue;
-            int style=GetWindowLong(w,-20);
-            if((style&8)==0)break; // visible normal window: topmost band ends here
             uint pid;
             GetWindowThreadProcessId(w,out pid);
             if(pid==self || (browser!=0 && pid==browser))continue;

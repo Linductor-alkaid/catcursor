@@ -8,7 +8,7 @@ if (!(Test-Path $exe)) { throw 'dist\CatCursor.exe not found. Run .\build.ps1 fi
 
 $stage = Join-Path $PSScriptRoot '.stage'
 $payload = Join-Path $PSScriptRoot 'payload.zip'
-$out = Join-Path $dist 'CatCursor-Setup-0.3.2.exe'
+$out = Join-Path $dist 'CatCursor-Setup-0.3.3.exe'
 $icon = Join-Path $root 'src\cat.ico'
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 

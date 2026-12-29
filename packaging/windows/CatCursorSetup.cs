@@ -53,7 +53,7 @@ namespace CatCursorSetup
     class Installer
     {
         public const string AppName = "Cat Cursor";
-        public const string Version = "0.3.6";
+        public const string Version = "0.3.7";
         public const string ResourceName = "CatCursor.payload.zip";
 
         public static string DefaultDir

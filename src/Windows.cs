@@ -78,19 +78,21 @@ internal static class Win
     // higher-band shell surfaces (Start, Quick Settings) stay above by design.
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-    // Topmost window of another process that is actually covering the overlay,
-    // or zero. Tiny helper windows (IME/GDI+ hooks, shell staging windows,
-    // 1x1 ghosts) can never hide the pet, and shell surfaces in higher
-    // z-order bands (tooltips) stay above by design, so neither is treated
-    // as coverage worth fighting.
+    // Visible window of another process above the overlay that can actually
+    // cover the pet, or zero. Every visible window above the surface in the
+    // z-order (topmost or not) hides it: the WS_EX_TOPMOST bit alone does not
+    // guarantee the window stays in the topmost band. Falling out of the band
+    // (for example after a shell/Win+D z-order shuffle) leaves the overlay
+    // below ordinary windows while the style bit is still set, so a normal
+    // window found in the walk must trigger a re-raise as well. Tiny helper
+    // windows (IME/GDI+ hooks, shell staging windows, 1x1 ghosts) can never
+    // hide the pet and are skipped.
     static IntPtr TopmostCover(IntPtr surface,uint browser)
     {
         uint self;
         GetWindowThreadProcessId(surface,out self);
         for(IntPtr w=GetWindow(surface,3);w!=IntPtr.Zero;w=GetWindow(w,3)) {
             if(!IsWindowVisible(w))continue;
-            int style=GetWindowLong(w,-20);
-            if((style&8)==0)break; // visible normal window: topmost band ends here
             uint pid;
             GetWindowThreadProcessId(w,out pid);
             if(pid==self || (browser!=0 && pid==browser))continue;

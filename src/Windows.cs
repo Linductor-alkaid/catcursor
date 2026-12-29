@@ -16,6 +16,10 @@ internal static class Win
     [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CursorState cursor);
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+    [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(IntPtr hWnd,int flags);
+    public static void WatchSession(IntPtr window) {
+        try {WTSRegisterSessionNotification(window,0);} catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
+    }
     [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr window,bool enabled);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
     // DPI scale of the window, matching the scale used for the overlay's
@@ -139,6 +143,7 @@ internal sealed class Surface : Form
     public Action Toggle;
     public Action<IntPtr> RawMouse;
     public Action Resized;
+    public Action Resumed;
     public Surface()
     {
         Text="Cat Cursor · Desktop";
@@ -165,12 +170,21 @@ internal sealed class Surface : Form
         if(m.Msg==0x21){m.Result=(IntPtr)3;return;}
         if(m.Msg==0x84) { m.Result=new IntPtr(-1); return; }
         if(m.Msg==0x312 && Toggle!=null) { Toggle();return; }
+        // Resume from standby and session unlock: display/DPI state is
+        // re-negotiated while the process is frozen, so let the host re-assert
+        // the overlay scale and bounds once things settle.
+        if(m.Msg==0x218 && Resumed!=null) {
+            long reason=m.WParam.ToInt64();
+            if(reason==0x6 || reason==0x7 || reason==0x12)Resumed();
+        }
+        if(m.Msg==0x2B1 && Resumed!=null && m.WParam.ToInt64()==0x8)Resumed();
         base.WndProc(ref m);
         if((m.Msg==0x7e || m.Msg==0x2e0) && Resized!=null) BeginInvoke(Resized);
     }
     public void Attach()
     {
         Win.SetLayeredWindowAttributes(Handle,0,255,2);
+        Win.WatchSession(Handle);
         var guid=typeof(Win.Device).GUID;
         Win.DCompositionCreateDevice(IntPtr.Zero,ref guid,out device);
         device.CreateTargetForHwnd(Handle,true,out target);

@@ -199,7 +199,7 @@
     }
     if (now - heartbeat > 450) {
       heartbeat = now;
-      emit("alive " + lq + " " + +nA);
+      emit("alive " + lq + " " + +nA + " " + devicePixelRatio + " " + innerWidth + " " + innerHeight);
     }
     if(Host.yarn && now<pulse)highlight(center,now);
     const pixels = n => Math.round(n * ratio);

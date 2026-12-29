@@ -204,7 +204,14 @@ CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 - **Wayland：** 测试关闭 XWayland。GNOME 46 使用嵌套会话检查跟随、拖球、穿透、快速点击、滚轮、焦点、暂停、试玩、卡死保护和退出；包测试还验证首次授权和切换主题。GNOME 50 使用无头合成器、虚拟显示器和虚拟指针检查启动、点击穿透、拖球、暂停、恢复及退出。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 - **范围：** 音量和静音通知另用 PipeWire 虚拟输出测试。GNOME 46 嵌套会话另测了 150% / 200% 下的定位点、找回球和拖动。实体多屏、混合缩放、不同显卡驱动及真实 Plasma 会话仍需验证。
 
-Windows 请先退出桌面实例，再运行 `dist\CatCursor.exe --test`，保持测试窗口可见。两端的截图和结果保存在 `test-output/`。如需额外检查 Windows 桌面命中，请重新启动普通实例、打开毛线球并露出部分桌面：
+Windows 构建后可单独检查浮层重排的退避间隔、心跳停滞、计时器回绕和延迟唤醒。测试使用模拟时间，无需调整系统时钟或休眠。
+
+```powershell
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /checked+ /out:.cache\OverlayRecoveryTests.exe src\OverlayRecovery.cs tests\OverlayRecoveryTests.cs
+.\.cache\OverlayRecoveryTests.exe
+```
+
+运行 Windows 桌面回归时，请先退出桌面实例，再运行 `dist\CatCursor.exe --test`，保持测试窗口可见。两端的截图和结果保存在 `test-output/`。如需额外检查 Windows 桌面命中，请重新启动普通实例、打开毛线球并露出部分桌面：
 
 ```powershell
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /nowarn:0649 /platform:x64 /out:.cache\DesktopProbe.exe src\Windows.cs tests\DesktopProbe.cs

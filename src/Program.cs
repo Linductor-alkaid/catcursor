@@ -106,12 +106,12 @@ internal sealed class Program : ApplicationContext
             backdrop=new Form{Text="Cat Cursor · Test Card",FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(40,60,1050,670),BackColor=Color.FromArgb(190,213,219)};
             backdrop.Show();
         }
-        surface.Attach();
+        surface.Attach(Log);
         surface.Show();
         Win.EnableWindow(surface.Handle,false);
         surface.Toggle=Toggle;
         surface.Resized=Resize;
-        surface.Resumed=ScheduleResync;
+        surface.Resumed=()=>recovery.ScheduleWake(Environment.TickCount);
         Resize();
         if(!test) {
             foreach(string name in new[]{"exit","toggle","show","active","recall"})
@@ -206,6 +206,7 @@ internal sealed class Program : ApplicationContext
             if(message=="ready"){
                 if(desktop) {
                     pageDpr=0;pageW=pageH=0;
+                    recovery.ResetRetries();
                     Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
                     online=true;shown=true;alive=Environment.TickCount;
                     Send(Settings); Send("size "+scale);
@@ -221,8 +222,8 @@ internal sealed class Program : ApplicationContext
                 coat=a[1];sound=a[2]=="1";Save();Send(Settings);
             }
             if(!desktop)return;
-            if(a[0]=="alive"){
-                alive=Environment.TickCount;pageBeat++;
+            if(a[0]=="alive" && a.Length>=3){
+                alive=Environment.TickCount;
                 if(a.Length>=6)UpdatePageView(a[3],a[4],a[5]);
                 if(a[2]=="1"&&!attached){attached=true;if(input!=null)input.Reset();}
             }
@@ -268,19 +269,15 @@ internal sealed class Program : ApplicationContext
     // viewport size). Used to notice when the WebView's compositor and the
     // page disagree after a display/DPI/power transition.
     double pageDpr;
-    int pageW,pageH,resyncAt;
-    // Forced re-layout bookkeeping: pageBeat counts page heartbeats, syncBeat
-    // records the heartbeat a forced re-layout was issued against, and
-    // syncFailures counts consecutive attempts that left the overlay out of
-    // sync, so a persistent mismatch backs off instead of re-laying out on
-    // every watchdog tick.
-    int pageBeat,syncBeat,syncFailures,syncWaitUntil;
-    bool pendingResync;
+    int pageW,pageH;
+    readonly OverlayRecovery recovery=new OverlayRecovery();
     void UpdatePageView(string dpr,string w,string h) {
         double d; int iw,ih;
-        if(double.TryParse(dpr,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out d))pageDpr=d;
-        if(int.TryParse(w,out iw))pageW=iw;
-        if(int.TryParse(h,out ih))pageH=ih;
+        if(double.TryParse(dpr,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out d)
+            && d>0 && !double.IsInfinity(d) && int.TryParse(w,out iw) && int.TryParse(h,out ih) && iw>0 && ih>0){
+            pageDpr=d;pageW=iw;pageH=ih;
+            recovery.Heartbeat();
+        }
     }
     // Re-apply bounds mode, scale and bounds together. In composition hosting
     // WebView2 does not track monitor scale changes itself, and after a DPI or
@@ -318,42 +315,10 @@ internal sealed class Program : ApplicationContext
         }
         return false;
     }
-    void ResetSyncBackoff(){syncBeat=0;syncFailures=0;syncWaitUntil=0;}
-    void ScheduleResync(){
-        resyncAt=Environment.TickCount+800;
-        ResetSyncBackoff();
-    }
-    // Resume from standby or unlock: the display topology may have changed
-    // while the process was frozen (even without WM_DISPLAYCHANGE), so re-read
-    // the whole virtual desktop through the regular resize path and force a
-    // re-layout. If the overlay is hidden (paused or preview active), keep the
-    // request until it is shown again.
-    void ApplyResync()
-    {
-        if(!shown){pendingResync=true;return;}
-        Resize(true);
-    }
-    // Keep the overlay in sync with the page. Only a fresh heartbeat can tell
-    // whether the previous forced re-layout worked: if the page still reports
-    // the same stale layout, re-asserting the bounds every watchdog tick would
-    // just bounce them forever. Consecutive failed attempts back off
-    // (1s, 2s, 4s, 8s); a matching report, display change or wake resets it.
-    void CheckOverlay()
-    {
-        if(!OverlayOutOfSync()){ResetSyncBackoff();return;}
-        if(pageBeat==syncBeat)return; // wait for the next page heartbeat
-        if(syncBeat!=0) {
-            if(unchecked(Environment.TickCount-syncWaitUntil)<0)return;
-            syncFailures++;
-            syncWaitUntil=Environment.TickCount+Math.Min(8000,1000<<Math.Min(syncFailures-1,3));
-        }
-        SyncOverlay(true);
-        syncBeat=pageBeat;
-    }
     void Resize(){Resize(false);}
     void Resize(bool forceLayout)
     {
-        ResetSyncBackoff();
+        recovery.ResetRetries();
         var rect=test?new Rectangle(40,60,1050,670):SystemInformation.VirtualScreen;
         Win.SetWindowPos(surface.Handle,new IntPtr(-1),rect.Left,rect.Top,rect.Width,rect.Height,0x10);
         SyncOverlay(forceLayout);
@@ -371,7 +336,7 @@ internal sealed class Program : ApplicationContext
             shown=visible;
             input.Suspend();
             layer.IsVisible=shown;surface.Visible=shown;
-            if(shown){bool force=pendingResync;pendingResync=false;Resize(force);Send("resume");alive=Environment.TickCount;}
+            if(shown){Resize(recovery.TakeWake(Environment.TickCount));Send("resume");alive=Environment.TickCount;}
         }
         bool healthy=shown && unchecked(Environment.TickCount-alive)<1600;
         if(healthy&&!menuOpen&&attached) input.Active=true;
@@ -394,13 +359,12 @@ internal sealed class Program : ApplicationContext
     void Tick(object sender,EventArgs args)
     {
         if(test||!online||disposed)return;
-        if(resyncAt!=0 && unchecked(Environment.TickCount-resyncAt)>=0) {
-            resyncAt=0;
-            ApplyResync();
-        }
+        // Re-read the full desktop after wake. Leave hidden overlays pending
+        // until RefreshActive shows them again.
+        if(shown && recovery.TakeWake(Environment.TickCount))Resize(true);
         if(shown && frames%60==0) {
             Win.MaintainOverlay(surface.Handle,browserPid,surface.Bounds);
-            CheckOverlay();
+            if(recovery.NeedsLayout(Environment.TickCount,OverlayOutOfSync()))SyncOverlay(true);
         }
         else if(shown && frames%6==0)Win.AssertTopmost(surface.Handle,browserPid);
         if(++frames%5==1) {

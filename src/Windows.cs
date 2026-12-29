@@ -16,17 +16,20 @@ internal static class Win
     [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CursorState cursor);
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, int id);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
-    [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(IntPtr hWnd,int flags);
+    [DllImport("wtsapi32.dll",SetLastError=true)] static extern bool WTSRegisterSessionNotification(IntPtr hWnd,int flags);
     [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
     static IntPtr sessionWindow;
     // Register for session unlock notifications. The registration is owned by
     // the window, so it must be removed before that window is destroyed; a
     // failed registration is logged once so a missing unlock notification can
     // be diagnosed.
-    public static void WatchSession(IntPtr window) {
+    public static void WatchSession(IntPtr window,Action<string> log) {
         try {
             if(WTSRegisterSessionNotification(window,0))sessionWindow=window;
-            else Program.Log("WTSRegisterSessionNotification failed: "+Marshal.GetLastWin32Error());
+            else {
+                int error=Marshal.GetLastWin32Error();
+                log("WTSRegisterSessionNotification failed: "+error);
+            }
         } catch(DllNotFoundException){} catch(EntryPointNotFoundException){}
     }
     public static void UnwatchSession() {
@@ -97,7 +100,7 @@ internal static class Win
     // WebView browser are ignored.
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-    static bool CoveredByTopmost(IntPtr surface,uint browser)
+    static bool CoveredByWindow(IntPtr surface,uint browser)
     {
         uint self;
         GetWindowThreadProcessId(surface,out self);
@@ -112,7 +115,7 @@ internal static class Win
     }
     public static void AssertTopmost(IntPtr surface,uint browser)
     {
-        if((GetWindowLong(surface,-20)&8)==0 || CoveredByTopmost(surface,browser))
+        if((GetWindowLong(surface,-20)&8)==0 || CoveredByWindow(surface,browser))
             SetWindowPos(surface,new IntPtr(-1),0,0,0,0,0x13);
     }
 
@@ -177,10 +180,10 @@ internal sealed class Surface : Form
         base.WndProc(ref m);
         if((m.Msg==0x7e || m.Msg==0x2e0) && Resized!=null) BeginInvoke(Resized);
     }
-    public void Attach()
+    public void Attach(Action<string> log)
     {
         Win.SetLayeredWindowAttributes(Handle,0,255,2);
-        Win.WatchSession(Handle);
+        Win.WatchSession(Handle,log);
         var guid=typeof(Win.Device).GUID;
         Win.DCompositionCreateDevice(IntPtr.Zero,ref guid,out device);
         device.CreateTargetForHwnd(Handle,true,out target);

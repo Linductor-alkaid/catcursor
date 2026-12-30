@@ -3,8 +3,8 @@ param([switch]$RunDesktop)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
-$setup = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $dist 'CatCursor-Setup-0.4.1.exe')))
-$zip = Join-Path $dist 'CatCursor-Portable-0.4.1-x64.zip'
+$setup = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $dist 'CatCursor-Setup-0.4.2.exe')))
+$zip = Join-Path $dist 'CatCursor-Portable-0.4.2-x64.zip'
 $payload = $setup.GetManifestResourceStream('CatCursor.payload.zip')
 try {
     if ((Get-FileHash -InputStream $payload).Hash -ne (Get-FileHash -LiteralPath $zip).Hash) {

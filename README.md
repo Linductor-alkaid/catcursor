@@ -21,7 +21,7 @@
   <br><sub>原生渲染器测试轨迹 · 黑点标出虚拟指针位置</sub>
 </p>
 
-## Cat Cursor 0.4.1 · EUI-NEO
+## Cat Cursor 0.4.2 · EUI-NEO
 
 **桌面跟随、音效、试玩和动作图鉴都能离线使用。** 小猫的朝向、步幅和落爪位置随鼠标轨迹实时计算。碰球、抓取、甩出和反弹沿用存档里的动作控制与物理逻辑。想对照旧版，可以查看 [v0.3.7](https://github.com/sudoevolve/catcursor-personal/tree/v0.3.7)。
 
@@ -39,7 +39,7 @@
 | 旧版 GNOME、禁用扩展的 GNOME、KDE Plasma · Wayland | [眨眼小猫光标](#theme)或窗口试玩 |
 | 其他 Wayland 桌面 | 窗口试玩，支持 Xcursor 的桌面可尝试手动选择主题 |
 
-只看试玩、图鉴或骨骼无需 GNOME 扩展。**0.4.1 的 Linux 代码目前只进行了源码语法检查。** X11、GNOME Wayland 实际运行和安装包回归仍待验证。
+只看试玩、图鉴或骨骼无需 GNOME 扩展。**0.4.2 的 Linux 代码目前只进行了源码语法检查。** X11、GNOME Wayland 实际运行和安装包回归仍待验证。
 
 <a id="windows"></a>
 ## Windows 安装
@@ -48,8 +48,8 @@
 
 | 选择 | 用法 |
 | :--- | :--- |
-| 免安装 ZIP | 将 `CatCursor-Portable-0.4.1-x64.zip` 完整解压，双击 `CatCursor.exe`。无需 .NET Framework，保留同目录的 `CatCursorStudio.exe` 和整个 `assets` 文件夹 |
-| 一键安装 | 双击 `CatCursor-Setup-0.4.1.exe`。安装器和卸载器使用 .NET Framework，建议预装 4.8。升级时选择已注册的安装目录，保留个人设置 |
+| 免安装 ZIP | 将 `CatCursor-Portable-0.4.2-x64.zip` 完整解压，双击 `CatCursor.exe`。无需 .NET Framework，保留同目录的 `CatCursorStudio.exe` 和整个 `assets` 文件夹 |
+| 一键安装 | 双击 `CatCursor-Setup-0.4.2.exe`。安装器和卸载器使用 .NET Framework，建议预装 4.8。升级时选择已注册的安装目录，保留个人设置 |
 
 升级前从通知区退出旧版。右键黑猫图标打开设置，双击打开试玩。图标可能收在「显示隐藏的图标」中。首次安装默认目录为 `%LOCALAPPDATA%\Programs\CatCursor`，也可选空文件夹。安装版可从桌面或开始菜单启动，在「设置 → 应用」中卸载。
 
@@ -94,11 +94,11 @@ Windows 8 起桌面 z 序按 band（`ZBID_*`）分层：开始菜单、搜索、
 先在目标系统上[构建安装包](#deb-build)。Linux 离线安装须预先备齐系统动态库和包依赖。下面以 Ubuntu 24.04 amd64 为例，请按本机发行版和架构替换文件名。
 
 ```bash
-sudo apt install ./dist/catcursor_0.4.1-1+ubuntu24.04_amd64.deb
+sudo apt install ./dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb
 catcursor
 ```
 
-也可以运行 `sudo dpkg -i ./dist/catcursor_0.4.1-1+ubuntu24.04_amd64.deb`。缺依赖时运行 `sudo apt -f install`，确认安装清单后再继续。
+也可以运行 `sudo dpkg -i ./dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb`。缺依赖时运行 `sudo apt -f install`，确认安装清单后再继续。
 
 **从 0.3 系列升级**　先运行 `catcursor --exit`。GNOME Wayland 用户如更新了扩展或配套客户端，请保存工作，注销并重新登录，确保 Shell 加载配套扩展（版本 3）。仅重启应用不会更新 Shell 已加载的扩展。
 
@@ -250,10 +250,10 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 ```bash
 sudo apt install xvfb xauth xcompmgr xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
 ./tests/linux.sh
-./tests/deb.sh dist/catcursor_0.4.1-1+ubuntu24.04_amd64.deb
+./tests/deb.sh dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb
 
 # 仅 GNOME Shell 46 或 50，无参数时测试源码版
-./tests/wayland.sh dist/catcursor_0.4.1-1+ubuntu24.04_amd64.deb
+./tests/wayland.sh dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb
 # 仅 GNOME 46，额外检查 150% 和 200% 缩放
 CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh

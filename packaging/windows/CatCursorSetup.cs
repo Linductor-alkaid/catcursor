@@ -6,12 +6,13 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.4.2.0")]
 
 namespace CatCursorSetup
 {
@@ -55,18 +56,42 @@ namespace CatCursorSetup
     class Installer
     {
         public const string AppName = "Cat Cursor";
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
         public const string ResourceName = "CatCursor.payload.zip";
+        public const string CertResource = "CatCursor.cert";
         public const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CatCursor";
+
+        // 安装包内嵌了签名证书时，它是 UIAccess 安装包：
+        // 需要管理员权限，装到 Program Files、写入 HKLM 并信任证书。
+        static bool UiInstall
+        {
+            get { return Assembly.GetExecutingAssembly().GetManifestResourceStream(CertResource) != null; }
+        }
+        static RegistryKey UninstallRoot
+        {
+            get { return UiInstall ? Registry.LocalMachine : Registry.CurrentUser; }
+        }
         public static string DefaultDir
         {
             get
             {
                 string location = RegisteredDir;
-                return location ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\CatCursor");
+                if (location != null) return location;
+                if (UiInstall)
+                    return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CatCursor");
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\CatCursor");
             }
         }
         static string RegisteredDir
+        {
+            get
+            {
+                using (RegistryKey key = UninstallRoot.OpenSubKey(UninstallRegPath))
+                    return key == null ? null : key.GetValue("InstallLocation") as string;
+            }
+        }
+        // 旧版按用户安装（HKCU）的目录，升级到 UIAccess 版时用来停掉旧进程。
+        static string LegacyDir
         {
             get
             {
@@ -180,8 +205,90 @@ namespace CatCursorSetup
             Directory.CreateDirectory(Path.GetDirectoryName(lnkPath));
             ((IPersistFile)link).Save(lnkPath, true);
         }
-        static string DesktopShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); } }
-        static string StartMenuShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
+        static string DesktopShortcut
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(UiInstall
+                    ? Environment.SpecialFolder.CommonDesktopDirectory : Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
+            }
+        }
+        static string StartMenuShortcut
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(UiInstall
+                    ? Environment.SpecialFolder.CommonPrograms : Environment.SpecialFolder.Programs), AppName + ".lnk");
+            }
+        }
+        static bool LooksLikeInstall(string dir)
+        {
+            return File.Exists(Path.Combine(dir, "CatCursor.exe")) && File.Exists(Path.Combine(dir, "CatCursorStudio.exe"));
+        }
+        static X509Certificate2 EmbeddedCert()
+        {
+            Assembly assembly = Assembly.GetExecutingAssembly();
+            using (Stream stream = assembly.GetManifestResourceStream(CertResource))
+            {
+                if (stream == null) return null;
+                byte[] raw = new byte[stream.Length];
+                int offset = 0;
+                while (offset < raw.Length)
+                {
+                    int read = stream.Read(raw, offset, raw.Length - offset);
+                    if (read <= 0) break;
+                    offset += read;
+                }
+                return new X509Certificate2(raw);
+            }
+        }
+        // 把内嵌的签名证书装进本机受信任根，UIAccess 流程才会信任 CatCursor.exe 的签名。
+        static void TrustCertificate()
+        {
+            using (X509Certificate2 cert = EmbeddedCert())
+            {
+                if (cert == null) return;
+                using (X509Store store = new X509Store(StoreName.Root, StoreLocation.LocalMachine))
+                {
+                    store.Open(OpenFlags.ReadWrite);
+                    bool found = false;
+                    foreach (X509Certificate2 item in store.Certificates)
+                        if (item.Thumbprint == cert.Thumbprint) { found = true; break; }
+                    if (!found) store.Add(cert);
+                }
+            }
+        }
+        static void RemoveTrustedCertificate()
+        {
+            using (X509Certificate2 cert = EmbeddedCert())
+            {
+                if (cert == null) return;
+                using (X509Store store = new X509Store(StoreName.Root, StoreLocation.LocalMachine))
+                {
+                    store.Open(OpenFlags.ReadWrite);
+                    foreach (X509Certificate2 item in store.Certificates)
+                        if (item.Thumbprint == cert.Thumbprint) { store.Remove(item); break; }
+                }
+            }
+        }
+        // 通过 explorer 启动，避免从提权的安装器直接启动后宠物带管理员令牌运行。
+        public static void StartApp(string dir)
+        {
+            string exe = Path.Combine(dir, "CatCursor.exe");
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + exe + "\"");
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe);
+                psi.WorkingDirectory = dir;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+        }
 
         static bool OwnShortcut(string path, string exe)
         {
@@ -201,13 +308,27 @@ namespace CatCursorSetup
         {
             dir = Normalize(dir);
             CheckDirectory(dir);
-            if (Registered(dir)) StopInstances(dir);
+            if (UiInstall)
+            {
+                string programFiles = Normalize(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+                if (!dir.StartsWith(programFiles + "\\", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("UIAccess 版需要安装到 Program Files 目录，才能获得置顶权限。");
+            }
+            if (Registered(dir) || LooksLikeInstall(dir)) StopInstances(dir);
             else if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length != 0)
                 throw new IOException("请选择空文件夹，或使用已注册的 Cat Cursor 安装位置进行升级。");
+            if (UiInstall)
+            {
+                // 旧版按用户装在 LocalAppData，升级时先停掉那边的进程。
+                string legacy = LegacyDir;
+                if (!string.IsNullOrEmpty(legacy) && !string.Equals(Normalize(legacy), dir, StringComparison.OrdinalIgnoreCase))
+                    StopInstances(Normalize(legacy));
+            }
             Directory.CreateDirectory(dir);
             long bytes = ExtractPayload(dir);
+            if (UiInstall) TrustCertificate();
             string exe = Path.Combine(dir, "CatCursor.exe");
-            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
+            using (RegistryKey k = UninstallRoot.CreateSubKey(UninstallRegPath))
             {
                 k.SetValue("DisplayName", "Cat Cursor 桌面小猫");
                 k.SetValue("DisplayVersion", Version);
@@ -274,7 +395,8 @@ namespace CatCursorSetup
             }
             else if (File.Exists(uninstaller)) File.Delete(uninstaller);
             RemoveEmptyDirectory(dir);
-            Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false);
+            UninstallRoot.DeleteSubKeyTree(UninstallRegPath, false);
+            if (UiInstall) RemoveTrustedCertificate();
             if (!silent) MessageBox.Show("Cat Cursor 已卸载。", "卸载 Cat Cursor", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         static void RemoveEmptyDirectory(string dir)
@@ -410,18 +532,11 @@ namespace CatCursorSetup
             {
                 SetStatus("正在安装 Cat Cursor 与 Studio...");
                 Installer.Install(dir);
-                string exe = Path.Combine(dir, "CatCursor.exe");
                 SetStatus("安装完成。");
                 Cursor = Cursors.Default;
                 if (runBox.Checked)
                 {
-                    try
-                    {
-                        ProcessStartInfo psi = new ProcessStartInfo(exe);
-                        psi.WorkingDirectory = dir;
-                        psi.UseShellExecute = true;
-                        Process.Start(psi);
-                    }
+                    try { Installer.StartApp(dir); }
                     catch { }
                 }
                 MessageBox.Show(this,
@@ -484,13 +599,7 @@ namespace CatCursorSetup
                 try
                 {
                     Installer.Install(dir);
-                    if (!noRun)
-                    {
-                        ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(dir, "CatCursor.exe"));
-                        psi.WorkingDirectory = dir;
-                        psi.UseShellExecute = true;
-                        Process.Start(psi);
-                    }
+                    if (!noRun) Installer.StartApp(dir);
                     return 0;
                 }
                 catch (Exception ex)

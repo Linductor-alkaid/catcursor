@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <optional>
@@ -974,31 +975,41 @@ int testBand() {
     return 0;
 }
 
-// 开始菜单宿主进程的可见顶层窗口（Win10/11 为 StartMenuExperienceHost.exe）。
-BOOL CALLBACK findStartWindow(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;
+// 开始菜单宿主进程（Win10/11 为 StartMenuExperienceHost.exe）的窗口。
+// 注意：Win11 上 EnumWindows 枚举不到开始菜单窗口，只能从窗口点查或前台窗口取得。
+bool isStartWindow(HWND w, RECT* bounds=nullptr) {
+    if (!w || !IsWindowVisible(w) || IsIconic(w)) return false;
     RECT r{};
-    if (!GetWindowRect(w,&r) || r.right-r.left<200 || r.bottom-r.top<200) return TRUE;
+    if (!GetWindowRect(w,&r) || r.right-r.left<200 || r.bottom-r.top<200) return false;
     DWORD pid{};
     GetWindowThreadProcessId(w,&pid);
     KernelHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid)};
     wchar_t path[MAX_PATH];
     DWORD size=MAX_PATH;
-    if (!process.h || !QueryFullProcessImageNameW(process.h,0,path,&size)) return TRUE;
+    if (!process.h || !QueryFullProcessImageNameW(process.h,0,path,&size)) return false;
     const auto slash=wcsrchr(path,L'\\');
-    if (_wcsicmp(slash ? slash+1 : path,L"StartMenuExperienceHost.exe")) return TRUE;
-    *reinterpret_cast<HWND*>(out)=w;
-    return FALSE;
+    if (_wcsicmp(slash ? slash+1 : path,L"StartMenuExperienceHost.exe")) return false;
+    if (bounds) *bounds=r;
+    return true;
+}
+HWND findStartWindow() {
+    if (isStartWindow(GetForegroundWindow())) return GetForegroundWindow();
+    const int width=GetSystemMetrics(SM_CXSCREEN), height=GetSystemMetrics(SM_CYSCREEN);
+    for (int y=80;y<height;y+=160) {
+        for (int x=80;x<width;x+=160) {
+            const HWND root=GetAncestor(WindowFromPoint(POINT{x,y}),GA_ROOT);
+            if (isStartWindow(root)) return root;
+        }
+    }
+    return nullptr;
 }
 
 void sendKey(WORD vk) {
-    INPUT keys[2]{};
-    for (auto& key : keys) {
-        key.type=INPUT_KEYBOARD;
-        key.ki.wVk=vk;
-    }
-    keys[1].ki.dwFlags=KEYEVENTF_KEYUP;
-    SendInput(2,keys,sizeof(INPUT));
+    // 仅用于 --test-start 打开/关闭开始菜单：实测 SendInput 注入的 Win 键
+    // 在这台机器上会被资源管理器忽略，keybd_event 则有效，按下/抬起间留间隔。
+    keybd_event(vk,0,0,0);
+    Sleep(50);
+    keybd_event(vk,0,KEYEVENTF_KEYUP,0);
 }
 
 void report(const char* line) {
@@ -1026,7 +1037,7 @@ int testStart() {
     HWND start{};
     const DWORD until=GetTickCount()+2000;
     while (!start && GetTickCount()<until) {
-        EnumWindows(findStartWindow,LPARAM(&start));
+        start=findStartWindow();
         if (!start) Sleep(50);
     }
     if (!start) {
@@ -1034,9 +1045,28 @@ int testStart() {
         report("start menu overlay: skipped (Start menu did not open)\n");
         return 0;
     }
+    // 等开始菜单的淡入/滑入动画结束，否则采到的可能是半透明过渡帧。
+    Sleep(500);
+    // 取一个真正落在开始菜单可见面板上的点（Win11 的宿主窗口铺满全屏，
+    // 矩形中心可能是透明区域，不能直接用窗口中心）。
     RECT rect{};
-    GetWindowRect(start,&rect);
-    const POINT target{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
+    POINT target{};
+    bool foundPoint=false;
+    if (isStartWindow(start,&rect) && rect.right-rect.left<GetSystemMetrics(SM_CXSCREEN)-200) {
+        target={(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
+        foundPoint=true;
+    } else {
+        for (int y=80;y<rect.bottom && !foundPoint;y+=80)
+            for (int x=80;x<rect.right && !foundPoint;x+=80) {
+                const HWND root=GetAncestor(WindowFromPoint(POINT{x,y}),GA_ROOT);
+                if (root==start) { target={x,y}; foundPoint=true; }
+            }
+    }
+    if (!foundPoint) {
+        sendKey(VK_ESCAPE);
+        report("start menu overlay: skipped (no visible Start menu area)\n");
+        return 0;
+    }
     std::vector<uint8_t> pixels(64*64*4);
     for (size_t i=0;i<pixels.size();i+=4) {
         pixels[i]=0x12; pixels[i+1]=0xE0; pixels[i+2]=0xF5; pixels[i+3]=0xFF;
@@ -1044,8 +1074,7 @@ int testStart() {
     Bitmap marker{64,64,-32,-32,std::move(pixels),1};
     probe.pet.draw(marker,{float(target.x),float(target.y)});
     DwmFlush();
-    Sleep(120);
-    const bool foreground=GetForegroundWindow()==start;
+    Sleep(150);
     HDC screen=GetDC(nullptr);
     HDC dc=CreateCompatibleDC(screen);
     HBITMAP bmp=CreateCompatibleBitmap(screen,1,1);
@@ -1057,9 +1086,18 @@ int testStart() {
     DeleteDC(dc);
     ReleaseDC(nullptr,screen);
     sendKey(VK_ESCAPE);
-    const bool passed=copied && foreground && seen==RGB(0xF5,0xE0,0x12);
-    report(passed ? "start menu overlay: visible above the Start menu\n"
-                  : "start menu overlay: covered by the Start menu\n");
+    // 只看合成后的桌面像素：标记色出现在开始菜单表面说明宠物确实在它上面。
+    // 不再额外要求开始菜单窗口是前台窗口（Win11 上并不总是成立）。
+    const bool passed=copied && seen==RGB(0xF5,0xE0,0x12);
+    if (passed) {
+        report("start menu overlay: visible above the Start menu\n");
+    } else {
+        char line[160];
+        snprintf(line,sizeof(line),
+                 "start menu overlay: covered by the Start menu (copied=%d seen=%06X at %ld,%ld)\n",
+                 copied ? 1 : 0,unsigned(seen),long(target.x),long(target.y));
+        report(line);
+    }
     return passed ? 0 : 24;
 }
 

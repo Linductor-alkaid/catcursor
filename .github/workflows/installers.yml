@@ -16,12 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build desktop app
-        shell: pwsh
-        run: ./build.ps1
+        shell: powershell
+        run: ./build.ps1 -UiAccess
       - name: Build installer and portable ZIP
-        shell: pwsh
+        shell: powershell
         run: |
-          ./packaging/windows/build-setup.ps1
+          ./packaging/windows/build-setup.ps1 -UiAccess
           ./tests/package.ps1
       - uses: actions/upload-artifact@v4
         with:

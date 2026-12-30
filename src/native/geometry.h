@@ -24,6 +24,10 @@ struct Geometry {
     float *j[9],*xA,*eA,*yA;
     int32_t* tq;
     double tipLX,tipLY,tipRX,tipRY;
+    // Reused by rim() on every live frame. Keeping these buffers on the
+    // geometry object removes four heap allocations from the hot path while
+    // preserving the exact rasterization order and values.
+    std::vector<float> rimOpacity, rimNx, rimNy, rimScratch;
     void field(int step, double rootY, double up, double pelvisY, double roll, int chestAt, double earMelt);
     void bA(float* dest,int first,int last,int step,double smooth,double shrink=0);
     void Xq(float* dest,int passes,GridBox box);

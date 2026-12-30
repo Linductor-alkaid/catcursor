@@ -1,0 +1,8 @@
+// Original 44 px tray portraits, separate from the larger Studio artwork.
+black     RCDATA "tray/black.png"
+orange    RCDATA "tray/orange.png"
+dog       RCDATA "tray/dog.png"
+pug       RCDATA "tray/pug.png"
+dachshund RCDATA "tray/dachshund.png"
+hamster   RCDATA "tray/hamster.png"
+rabbit    RCDATA "tray/rabbit.png"

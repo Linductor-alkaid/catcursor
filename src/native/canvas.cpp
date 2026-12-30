@@ -43,7 +43,11 @@ struct Canvas::State {
     plutovg_canvas_t* canvas = nullptr;
     std::vector<Ink> colors;
 
-    explicit State(JSContext* context) : ctx(context) {}
+    explicit State(JSContext* context) : ctx(context) {
+        // The archived rig uses a stable, shallow save/restore stack. Reserve
+        // it once so drawing a frame never grows the vector on the hot path.
+        colors.reserve(32);
+    }
     ~State() {
         if (canvas) plutovg_canvas_destroy(canvas);
         if (JS_IsObject(obj)) JS_SetOpaque(obj, nullptr);

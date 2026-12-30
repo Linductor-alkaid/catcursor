@@ -107,7 +107,10 @@ void Geometry::rim(plutovg_canvas* canvas, double scale) {
     plutovg_canvas_new_path(canvas);
     // Float32 arrays in the original rig round the unit normals and the
     // opacity after every filter pass. All intermediate sums use doubles.
-    std::vector<float> opacity, nx, ny, scratch;
+    auto& opacity = rimOpacity;
+    auto& nx = rimNx;
+    auto& ny = rimNy;
+    auto& scratch = rimScratch;
     for (const auto& piece : IA) {
         const int kind = piece.rim;
         if (!kind) continue;

@@ -13,6 +13,7 @@
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <dwmapi.h>
+#include "win_tray.h"
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -24,12 +25,12 @@
 namespace cat {
 namespace {
 
+using namespace tray;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr wchar_t windowClass[] = L"CatCursorXi.Native";
 constexpr UINT trayEvent = WM_APP + 1;
 constexpr UINT volumeEvent = WM_APP + 2;
-constexpr int sizes[] = {50,75,100,125,150,200};
 constexpr const wchar_t* views[] = {L"--play", L"--sheet", L"--bones"};
 constexpr const char* commands[] = {"exit", "toggle", "recall", "show", "sheet", "bones", "active"};
 
@@ -462,54 +463,6 @@ bool studioActive() {
     return result;
 }
 
-enum { Toggle=1, Exit, Recall, Sound, Yarn, Support, Coat=10, Scale=20, Cursor=30, View=40, Action=50 };
-int contextMenu(HWND host, const Settings& settings, bool paused, bool hotkey) {
-    HMENU root = CreatePopupMenu();
-    auto submenu = [root](const wchar_t* title) {
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(root,MF_POPUP,UINT_PTR(menu),title);
-        return menu;
-    };
-    auto item = [](HMENU menu, int id, const wchar_t* title, bool checked=false){
-        AppendMenuW(menu,MF_STRING | (checked ? MF_CHECKED : 0),id,title);
-    };
-    auto divide = [&]{ AppendMenuW(root,MF_SEPARATOR,0,nullptr); };
-    AppendMenuW(root,MF_DISABLED|MF_GRAYED,0,L"Cat Cursor  ·  EUI-NEO");
-    divide();
-    auto coatsMenu = submenu(L"切换角色");
-    for (int i=0; i<int(std::size(names)); ++i) item(coatsMenu,Coat+i,wide(names[i]).c_str(),i==settings.coat);
-    auto sizeMenu = submenu(L"宠物大小");
-    for (int i=0; i<int(std::size(sizes)); ++i)
-        item(sizeMenu,Scale+i,(std::to_wstring(sizes[i])+L"%").c_str(),sizes[i]==settings.scale);
-    auto cursorMenu = submenu(L"指针样式");
-    item(cursorMenu,Cursor,L"系统箭头",settings.cursor==0);
-    item(cursorMenu,Cursor+1,L"仅显示宠物",settings.cursor==1);
-    item(cursorMenu,Cursor+2,L"定位圆点",settings.cursor==2);
-    divide();
-    item(root,Sound,L"音效",settings.sound);
-    item(root,Yarn,L"毛线球",settings.yarn);
-    item(root,Recall,L"找回毛线球");
-    divide();
-    auto actionsMenu = submenu(L"演示动作");
-    for (int i=0; i<int(std::size(labels)); ++i) item(actionsMenu,Action+i,wide(labels[i]).c_str());
-    auto gallery = submenu(L"试玩与图鉴");
-    item(gallery,View,L"离线试玩");
-    item(gallery,View+1,L"动作图鉴");
-    item(gallery,View+2,L"方形视图与骨骼");
-    item(gallery,Support,L"支持原版 · Bitan Paul");
-    divide();
-    std::wstring label = paused ? L"恢复跟随" : L"暂停跟随";
-    if (hotkey) label += L"\tCtrl + Alt + F8";
-    item(root,Toggle,label.c_str());
-    item(root,Exit,L"退出并恢复箭头");
-    const auto p = pixel(mouse());
-    SetForegroundWindow(host);
-    int choice = TrackPopupMenu(root,TPM_RIGHTBUTTON|TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,host,nullptr);
-    PostMessageW(host,WM_NULL,0,0);
-    DestroyMenu(root);
-    return choice;
-}
-
 struct Desktop {
     Engine engine;
     Renderer renderer;
@@ -521,7 +474,8 @@ struct Desktop {
     NOTIFYICONDATAW tray{};
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     HMONITOR monitor{};
-    bool paused=false, active=false, menu=false, hotkey=false, locked=false, quiet=false, smoke=false;
+    std::optional<Popup> menu;
+    bool paused=false, active=false, hotkey=false, locked=false, quiet=false, smoke=false;
     bool busy=false, benchmark=false;
     HWND frontLayer{};
     bool invalid=true, redraw=true, close=false, menuRequested=false;
@@ -530,6 +484,7 @@ struct Desktop {
     std::optional<int> level;
 
     ~Desktop() {
+        menu.reset();
         cursor.reset();
         if (host && !smoke) {
             if (hotkey) UnregisterHotKey(host,1);
@@ -628,7 +583,7 @@ struct Desktop {
         tray.uFlags=NIF_ICON | NIF_MESSAGE | NIF_TIP;
         tray.uCallbackMessage=trayEvent;
         tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));
-        wcscpy_s(tray.szTip,L"Cat Cursor · 右键设置，双击试玩");
+        wcscpy_s(tray.szTip,L"Cat Cursor · 右键设置，双击预览");
         Shell_NotifyIconW(NIM_ADD,&tray);
     }
     void layout(Point p) {
@@ -754,13 +709,25 @@ struct Desktop {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if (menuRequested && !menu) {
-                menuRequested=false;
-                menu=true;
-                suspend();
-                choice=contextMenu(host,engine.settings,paused,hotkey);
-                menu=false;
+            if (menu && (menu->result()>=0 || choice || locked || menuRequested)) {
+                if (!choice && menu->result()>0) choice=menu->result();
+                menu.reset();
+                PostMessageW(host,WM_NULL,0,0);
                 redraw=true;
+            }
+            if (menuRequested) {
+                menuRequested=false;
+                if (!choice && !locked && !close) {
+                    suspend();
+                    POINT position=pixel(mouse());
+                    auto monitor=MonitorFromPoint(position,MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO info{sizeof(info)};
+                    if (GetMonitorInfoW(monitor,&info)) {
+                        menu.emplace(engine.settings,paused,hotkey,scaleFor(monitor),info.rcWork);
+                        if (!menu->show(host,position)) menu.reset();
+                    }
+                    redraw=true;
+                }
             }
             if (choice) { command(choice); choice=0; }
             if (close) break;
@@ -772,9 +739,9 @@ struct Desktop {
                 audio=now+4s;
             }
             if (now>=check || (redraw && (!active || paused || locked))) {
-                const bool show=!paused && !locked && (smoke || !studioActive());
+                const bool show=!menu && !paused && !locked && (smoke || !studioActive());
                 if (!show && active) suspend();
-                if (!smoke && (now>=sync || (show && !active))) {
+                if (!menu && !smoke && (now>=sync || (show && !active))) {
                     if ((show && !active) || FindWindowW(nullptr,L"Cat Cursor Studio")) {
                         bool hadYarn=engine.settings.yarn;
                         engine.settings.load();

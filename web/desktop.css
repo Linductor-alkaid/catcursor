@@ -1,3 +1,0 @@
-html.desktop, html.desktop body {background:transparent!important; overflow:hidden}
-html.desktop body > :not(#cat):not(#over):not(#vol) {display:none!important}
-html.desktop #cat {pointer-events:none}

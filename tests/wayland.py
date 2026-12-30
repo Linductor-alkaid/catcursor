@@ -57,7 +57,8 @@ def check(name):
     elif name == 'drag':
         assert pixels(600, 290, gold) > 350 and pixels(400, 316, gold) < 200, 'ball did not move'
     elif name == 'scroll':
-        assert image.getpixel((19, 104)) == (255, 0, 255), 'missing click/scroll sequence'
+        # The native renderer draws the rolling pet directly on the layer.
+        assert pixels(235, 220, black) > 600, 'pet missed the scroll position'
     elif name == 'stalled':
         # The last frame remains on screen, so compare just the cursor region.
         from PIL import Image, ImageChops

@@ -11,6 +11,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: AssemblyVersion("0.4.1.0")]
+
 namespace CatCursorSetup
 {
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
@@ -53,265 +55,234 @@ namespace CatCursorSetup
     class Installer
     {
         public const string AppName = "Cat Cursor";
-        public const string Version = "0.3.7";
+        public const string Version = "0.4.1";
         public const string ResourceName = "CatCursor.payload.zip";
-
+        public const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CatCursor";
         public static string DefaultDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs\\CatCursor"); }
-        }
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
-
-        static readonly IntPtr HwndBroadcast = new IntPtr(0xffff);
-
-        static void BroadcastEnvironmentChange()
-        {
-            try
+            get
             {
-                UIntPtr result;
-                SendMessageTimeout(HwndBroadcast, 0x1A /* WM_SETTINGCHANGE */, UIntPtr.Zero, Marshal.StringToHGlobalUni("Environment"), 2, 3000, out result);
+                string location = RegisteredDir;
+                return location ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\CatCursor");
             }
-            catch { }
+        }
+        static string RegisteredDir
+        {
+            get
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallRegPath))
+                    return key == null ? null : key.GetValue("InstallLocation") as string;
+            }
         }
 
-        public static bool IsWebView2Installed()
+        static string Normalize(string dir)
         {
-            string id = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-            RegistryHive[] hives = new RegistryHive[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser };
-            RegistryView[] views = new RegistryView[] { RegistryView.Registry64, RegistryView.Registry32 };
-            foreach (RegistryHive hive in hives)
+            string full = Path.GetFullPath(dir);
+            if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("请为 Cat Cursor 选择独立文件夹。");
+            return full.TrimEnd('\\');
+        }
+        static bool Registered(string dir)
+        {
+            string existing = RegisteredDir;
+            return !string.IsNullOrEmpty(existing) &&
+                string.Equals(Normalize(existing), dir, StringComparison.OrdinalIgnoreCase);
+        }
+        static void CheckDirectory(string dir)
+        {
+            if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("安装位置包含链接，请选择普通文件夹。");
+        }
+        static string Target(string dir, string name)
+        {
+            string dest = Path.GetFullPath(Path.Combine(dir, name.Replace('/', '\\')));
+            if (!dest.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("安装包中的路径无效。");
+            for (string parent = Path.GetDirectoryName(dest); !string.Equals(parent, dir, StringComparison.OrdinalIgnoreCase);
+                 parent = Path.GetDirectoryName(parent))
+                CheckDirectory(parent);
+            if (File.Exists(dest) && (File.GetAttributes(dest) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("安装位置包含文件链接。");
+            return dest;
+        }
+
+        // Let the existing desktop tell its own cursor helper to restore the
+        // arrow. Do not start binaries from a user-selected folder or kill a
+        // different copy of the app.
+        static void StopInstances(string dir)
+        {
+            foreach (string app in new[] { "CatCursorStudio", "CatCursor" })
             {
-                foreach (RegistryView view in views)
+                string expected = Path.Combine(dir, app + ".exe");
+                foreach (Process p in Process.GetProcessesByName(app))
+                using (p)
                 {
                     try
                     {
-                        using (RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view))
-                        using (RegistryKey key = baseKey.OpenSubKey("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + id))
+                        if (!string.Equals(p.MainModule.FileName, expected, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (app == "CatCursorStudio") p.CloseMainWindow();
+                        else
                         {
-                            if (key == null) continue;
-                            object pv = key.GetValue("pv");
-                            string s = pv == null ? "" : pv.ToString();
-                            if (!string.IsNullOrEmpty(s) && s != "0.0.0.0") return true;
+                            EventWaitHandle exit;
+                            if (EventWaitHandle.TryOpenExisting(@"Local\CatCursorXi.Controls.exit", out exit))
+                                using (exit) exit.Set();
                         }
+                        if (!p.WaitForExit(4500))
+                            throw new IOException("请先退出运行中的 Cat Cursor 和 Studio，然后重试。");
                     }
-                    catch { }
+                    catch (InvalidOperationException) { } // Already exited.
+                    catch (System.ComponentModel.Win32Exception) { } // Other session.
                 }
             }
-            return false;
         }
 
-        public static void ExtractPayload(string dir)
+        static long ExtractPayload(string dir)
         {
-            Directory.CreateDirectory(dir);
-            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName))
+            long bytes = 0;
+            Assembly assembly = Assembly.GetExecutingAssembly();
+            using (Stream stream = assembly.GetManifestResourceStream(ResourceName))
             {
-                if (stream == null) throw new Exception("安装包损坏：缺少内嵌文件。");
+                if (stream == null) throw new IOException("安装包缺少内嵌文件。");
                 using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read))
                 {
-                    string root = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+                    foreach (string name in new[] { "CatCursor.exe", "CatCursorStudio.exe", "assets/cat.png" })
+                        if (zip.GetEntry(name) == null) throw new IOException("安装包缺少 " + name);
                     foreach (ZipArchiveEntry entry in zip.Entries)
                     {
                         if (entry.FullName.EndsWith("/")) continue;
-                        string dest = Path.GetFullPath(Path.Combine(dir, entry.FullName.Replace('/', '\\')));
-                        if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
-                        string parent = Path.GetDirectoryName(dest);
-                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        string dest = Target(dir, entry.FullName);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
                         using (Stream src = entry.Open())
-                        using (FileStream fs = new FileStream(dest, FileMode.Create, FileAccess.Write))
-                        {
-                            byte[] buf = new byte[81920];
-                            int n;
-                            while ((n = src.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
-                        }
+                        using (FileStream fs = File.Create(dest))
+                            src.CopyTo(fs);
+                        bytes += entry.Length;
                     }
                 }
             }
+            using (Stream stream = assembly.GetManifestResourceStream("CatCursor.uninstaller"))
+            using (FileStream fs = File.Create(Target(dir, "Uninstall.exe")))
+            {
+                if (stream == null) throw new IOException("安装包缺少卸载程序。");
+                stream.CopyTo(fs);
+                bytes += stream.Length;
+            }
+            return bytes;
         }
 
-        public static void StopInstances(string dir)
+        static void CreateShortcut(string lnkPath, string target, string workDir)
         {
-            try
-            {
-                string exe = Path.Combine(dir, "CatCursor.exe");
-                if (File.Exists(exe))
-                {
-                    ProcessStartInfo psi = new ProcessStartInfo(exe, "--exit");
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    psi.WorkingDirectory = dir;
-                    using (Process p = Process.Start(psi))
-                    {
-                        if (p != null) p.WaitForExit(3000);
-                    }
-                    Thread.Sleep(900);
-                }
-            }
-            catch { }
-            foreach (Process p in Process.GetProcessesByName("CatCursor"))
-            {
-                try
-                {
-                    string path = p.MainModule.FileName;
-                    if (path != null && path.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
-                    {
-                        p.Kill();
-                        p.WaitForExit(2000);
-                    }
-                }
-                catch { }
-            }
-            Thread.Sleep(300);
+            IShellLinkW link = (IShellLinkW)new ShellLink();
+            link.SetPath(target);
+            link.SetWorkingDirectory(workDir);
+            link.SetIconLocation(target, 0);
+            link.SetDescription("Cat Cursor · 桌面小猫");
+            Directory.CreateDirectory(Path.GetDirectoryName(lnkPath));
+            ((IPersistFile)link).Save(lnkPath, true);
         }
+        static string DesktopShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); } }
+        static string StartMenuShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
 
-        public static void DeleteDirectoryWithRetry(string dir)
+        static bool OwnShortcut(string path, string exe)
         {
-            for (int i = 0; i < 5; i++)
-            {
-                try
-                {
-                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
-                    return;
-                }
-                catch (IOException) { Thread.Sleep(400); }
-                catch (UnauthorizedAccessException) { Thread.Sleep(400); }
-            }
-            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
-        }
-
-        public static void CreateShortcut(string lnkPath, string target, string workDir, string description)
-        {
+            if (!File.Exists(path)) return false;
             try
             {
                 IShellLinkW link = (IShellLinkW)new ShellLink();
-                link.SetPath(target);
-                link.SetWorkingDirectory(workDir);
-                link.SetIconLocation(target, 0);
-                link.SetDescription(description);
-                IPersistFile file = (IPersistFile)link;
-                string parent = Path.GetDirectoryName(lnkPath);
-                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                file.Save(lnkPath, true);
+                ((IPersistFile)link).Load(path, 0);
+                var target = new StringBuilder(32768);
+                link.GetPath(target, target.Capacity, IntPtr.Zero, 0);
+                return string.Equals(target.ToString(), exe, StringComparison.OrdinalIgnoreCase);
             }
-            catch { }
+            catch (COMException) { return false; }
         }
-
-        public static string DesktopShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); } }
-        public static string StartMenuShortcut { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
-        public const string UninstallRegPath = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CatCursor";
 
         public static void Install(string dir)
         {
-            dir = Path.GetFullPath(dir).TrimEnd('\\');
-            StopInstances(dir);
-            DeleteDirectoryWithRetry(dir);
+            dir = Normalize(dir);
+            CheckDirectory(dir);
+            if (Registered(dir)) StopInstances(dir);
+            else if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length != 0)
+                throw new IOException("请选择空文件夹，或使用已注册的 Cat Cursor 安装位置进行升级。");
             Directory.CreateDirectory(dir);
-            ExtractPayload(dir);
-            try
-            {
-                string self = Assembly.GetExecutingAssembly().Location;
-                if (!string.IsNullOrEmpty(self) && File.Exists(self))
-                {
-                    string dst = Path.Combine(dir, "Uninstall.exe");
-                    if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
-                        File.Copy(self, dst, true);
-                }
-            }
-            catch { }
+            long bytes = ExtractPayload(dir);
             string exe = Path.Combine(dir, "CatCursor.exe");
-            CreateShortcut(DesktopShortcut, exe, dir, "Cat Cursor · 桌面小猫");
-            CreateShortcut(StartMenuShortcut, exe, dir, "Cat Cursor · 桌面小猫");
-            try
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
             {
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
-                {
-                    k.SetValue("DisplayName", "Cat Cursor 桌面小猫");
-                    k.SetValue("DisplayVersion", Version);
-                    k.SetValue("Publisher", "非官方复刻版 · 个人学习项目");
-                    k.SetValue("URLInfoAbout", "https://github.com/Linductor-alkaid/catcursor");
-                    k.SetValue("InstallLocation", dir);
-                    k.SetValue("DisplayIcon", exe);
-                    k.SetValue("UninstallString", "\"" + Path.Combine(dir, "Uninstall.exe") + "\" --uninstall");
-                    k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                    k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    k.SetValue("EstimatedSize", 4096, RegistryValueKind.DWord);
-                }
+                k.SetValue("DisplayName", "Cat Cursor 桌面小猫");
+                k.SetValue("DisplayVersion", Version);
+                k.SetValue("Publisher", "非官方复刻版 · 个人学习项目");
+                k.SetValue("URLInfoAbout", "https://cat-cursor-xi.vercel.app/");
+                k.SetValue("InstallLocation", dir);
+                k.SetValue("DisplayIcon", exe);
+                k.SetValue("UninstallString", "\"" + Path.Combine(dir, "Uninstall.exe") + "\" --uninstall");
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                k.SetValue("EstimatedSize", (int)((bytes+1023)/1024), RegistryValueKind.DWord);
             }
-            catch { }
-            BroadcastEnvironmentChange();
+            foreach (string shortcut in new[] { DesktopShortcut, StartMenuShortcut })
+                if (!File.Exists(shortcut) || OwnShortcut(shortcut, exe))
+                    CreateShortcut(shortcut, exe, dir);
         }
 
         public static void Uninstall(string dir, bool silent)
         {
-            if (!silent)
-            {
-                DialogResult r = MessageBox.Show("确定要卸载 Cat Cursor 吗？\n\n将移除程序文件、桌面与开始菜单快捷方式。", "卸载 Cat Cursor",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-                if (r != DialogResult.Yes) return;
-            }
-            dir = Path.GetFullPath(dir).TrimEnd('\\');
+            dir = Normalize(dir);
+            if (!Registered(dir)) throw new IOException("该位置不是当前注册的 Cat Cursor 安装目录。");
+            CheckDirectory(dir);
+            if (!silent && MessageBox.Show("确定要卸载 Cat Cursor 吗？\n\n将移除程序文件和快捷方式，保留个人设置。", "卸载 Cat Cursor",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             StopInstances(dir);
-            try
+            // The compact uninstaller includes the exact relative files in
+            // this version. Setup can also uninstall via its embedded archive.
+            var assembly = Assembly.GetExecutingAssembly();
+            var files = new List<string>();
+            using (Stream manifest = assembly.GetManifestResourceStream("CatCursor.files"))
             {
-                if (File.Exists(DesktopShortcut)) File.Delete(DesktopShortcut);
-                if (File.Exists(StartMenuShortcut)) File.Delete(StartMenuShortcut);
-            }
-            catch { }
-            try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false); } catch { }
-            try
-            {
-                string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CatCursorXi");
-                if (Directory.Exists(data)) DeleteDirectoryWithRetry(data);
-            }
-            catch { }
-            bool fromInside = false;
-            string selfPath = "";
-            try
-            {
-                string self = Assembly.GetExecutingAssembly().Location;
-                selfPath = self;
-                fromInside = self != null && Path.GetFullPath(self).StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase);
-            }
-            catch { }
-            if (fromInside)
-            {
-                // 先移除除自身外的全部内容，再交给 cmd 延迟删除自身与目录
-                try
+                if (manifest != null)
                 {
-                    string selfFull = Path.GetFullPath(selfPath);
-                    foreach (string f in Directory.GetFiles(dir))
-                    {
-                        if (string.Equals(Path.GetFullPath(f), selfFull, StringComparison.OrdinalIgnoreCase)) continue;
-                        try { File.Delete(f); } catch { }
-                    }
-                    foreach (string sub in Directory.GetDirectories(dir))
-                    {
-                        try { Directory.Delete(sub, true); } catch { }
-                    }
+                    using (var reader = new StreamReader(manifest))
+                        while (!reader.EndOfStream) files.Add(Target(dir, reader.ReadLine()));
                 }
-                catch { }
-                try
+                else
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
-                        "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + selfPath + "\" & rmdir /s /q \"" + dir + "\"");
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    psi.WindowStyle = ProcessWindowStyle.Hidden;
-                    Process.Start(psi);
+                    using (var zip = new ZipArchive(assembly.GetManifestResourceStream(ResourceName), ZipArchiveMode.Read))
+                        foreach (var entry in zip.Entries) files.Add(Target(dir, entry.FullName));
                 }
-                catch { }
             }
-            else
+            var dirs = new HashSet<string>();
+            string exe = Path.Combine(dir, "CatCursor.exe");
+            foreach (string shortcut in new[] { DesktopShortcut, StartMenuShortcut })
+                if (OwnShortcut(shortcut, exe)) File.Delete(shortcut);
+            foreach (string file in files)
             {
-                DeleteDirectoryWithRetry(dir);
+                if (File.Exists(file)) File.Delete(file);
+                for (string d = Path.GetDirectoryName(file); d != dir; d = Path.GetDirectoryName(d)) dirs.Add(d);
             }
-            if (!silent)
+            var ordered = new List<string>(dirs);
+            ordered.Sort((a,b) => b.Length.CompareTo(a.Length));
+            foreach (string d in ordered) RemoveEmptyDirectory(d);
+            string uninstaller = Target(dir, "Uninstall.exe");
+            // Move the running executable to a temporary file before removing
+            // the empty app folder. Never send directory names to a shell.
+            if (string.Equals(assembly.Location, uninstaller, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show("Cat Cursor 已卸载。", "卸载 Cat Cursor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Environment.CurrentDirectory = Path.GetTempPath();
+                string temp = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+                try { File.Move(uninstaller, temp); }
+                catch (IOException) { /* Cross-volume move of a running EXE. */ }
             }
+            else if (File.Exists(uninstaller)) File.Delete(uninstaller);
+            RemoveEmptyDirectory(dir);
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false);
+            if (!silent) MessageBox.Show("Cat Cursor 已卸载。", "卸载 Cat Cursor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        static void RemoveEmptyDirectory(string dir)
+        {
+            if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0) Directory.Delete(dir);
         }
     }
+
 
     class SetupForm : Form
     {
@@ -430,19 +401,6 @@ namespace CatCursorSetup
                 MessageBox.Show(this, "安装位置路径无效。", "Cat Cursor 安装程序", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (!Installer.IsWebView2Installed())
-            {
-                DialogResult r = MessageBox.Show(this,
-                    "未检测到 Microsoft Edge WebView2 运行时，小猫需要它才能显示。\n\n" +
-                    "是否打开微软官方下载页面，安装运行时后再回来重试？",
-                    "缺少运行环境", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (r == DialogResult.Yes)
-                {
-                    try { Process.Start("https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/"); } catch { }
-                }
-                SetStatus("等待安装 WebView2 运行时...");
-                return;
-            }
             installBtn.Enabled = false;
             browseBtn.Enabled = false;
             dirBox.Enabled = false;
@@ -450,40 +408,9 @@ namespace CatCursorSetup
             Cursor = Cursors.WaitCursor;
             try
             {
-                SetStatus("正在关闭旧的实例...");
-                Installer.StopInstances(dir);
-                SetStatus("正在安装文件到 " + dir);
-                Installer.DeleteDirectoryWithRetry(dir);
-                Directory.CreateDirectory(dir);
-                Installer.ExtractPayload(dir);
-                try
-                {
-                    string self = Application.ExecutablePath;
-                    string dst = Path.Combine(dir, "Uninstall.exe");
-                    if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase)) File.Copy(self, dst, true);
-                }
-                catch { }
+                SetStatus("正在安装 Cat Cursor 与 Studio...");
+                Installer.Install(dir);
                 string exe = Path.Combine(dir, "CatCursor.exe");
-                SetStatus("正在创建快捷方式...");
-                Installer.CreateShortcut(Installer.DesktopShortcut, exe, dir, "Cat Cursor · 桌面小猫");
-                Installer.CreateShortcut(Installer.StartMenuShortcut, exe, dir, "Cat Cursor · 桌面小猫");
-                try
-                {
-                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Installer.UninstallRegPath))
-                    {
-                        k.SetValue("DisplayName", "Cat Cursor 桌面小猫");
-                        k.SetValue("DisplayVersion", Installer.Version);
-                        k.SetValue("Publisher", "非官方复刻版 · 个人学习项目");
-                        k.SetValue("URLInfoAbout", "https://github.com/Linductor-alkaid/catcursor");
-                        k.SetValue("InstallLocation", dir);
-                        k.SetValue("DisplayIcon", exe);
-                        k.SetValue("UninstallString", "\"" + Path.Combine(dir, "Uninstall.exe") + "\" --uninstall");
-                        k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                        k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                        k.SetValue("EstimatedSize", 4096, RegistryValueKind.DWord);
-                    }
-                }
-                catch { }
                 SetStatus("安装完成。");
                 Cursor = Cursors.Default;
                 if (runBox.Checked)
@@ -532,7 +459,7 @@ namespace CatCursorSetup
                 : Installer.DefaultDir;
             bool silent = false;
             bool noRun = false;
-            bool uninstall = false;
+            bool uninstall = string.Equals(exeName, "Uninstall.exe", StringComparison.OrdinalIgnoreCase);
             foreach (string a in args)
             {
                 string low = a.ToLowerInvariant();
@@ -545,8 +472,12 @@ namespace CatCursorSetup
             Application.SetCompatibleTextRenderingDefault(false);
             if (uninstall)
             {
-                Installer.Uninstall(dir, silent);
-                return 0;
+                try { Installer.Uninstall(dir, silent); return 0; }
+                catch (Exception ex)
+                {
+                    if (!silent) MessageBox.Show(ex.Message, "卸载 Cat Cursor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return 1;
+                }
             }
             if (silent)
             {

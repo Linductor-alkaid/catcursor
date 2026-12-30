@@ -100,24 +100,6 @@ case "${CATCURSOR_TEST_SCALE:-1}" in
         ;;
     *) echo 'Use CATCURSOR_TEST_SCALE=1, 1.5 or 2'; exit 1 ;;
 esac
-# Only instrument the private test copy. Mark the frame when a fast click and
-# scroll have reached the real WebKit controller, not just the Shell observer.
-cat >>"$client/web/app.js" <<'JS'
-; if (Host.desktop) {
-    const receive = Host.receive;
-    const events = ['down 235 220 0 1 0', 'up 235 220 0 0 0', 'wheel 0 -100'];
-    Host.receive = message => {
-        receive(message);
-        if (message !== events[0]) return;
-        events.shift();
-        if (!events.length) {
-            const dot = document.createElement('span');
-            dot.style.cssText = 'position:fixed;left:15px;top:100px;width:8px;height:8px;background:#f0f;z-index:99999';
-            document.documentElement.append(dot);
-        }
-    };
-}
-JS
 # Do not activate desktop/session services belonging to the real user.
 dbus-run-session --config-file=tests/bus.conf -- xvfb-run -a -s '-screen 0 2048x1280x24' sh -eu <<'TEST'
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS

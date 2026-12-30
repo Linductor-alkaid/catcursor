@@ -27,7 +27,18 @@ app=$usr/bin/catcursor
 desktop-file-validate "$usr/share/applications/io.github.catcursor.Desktop.desktop"
 test -x "$usr/share/gnome-shell/extensions/catcursor@local/app/catcursor"
 test -s "$usr/share/icons/CatCursor/cursors/left_ptr"
-test -s "$usr/share/doc/catcursor/web/OFL.txt"
+test -s "$usr/share/doc/catcursor/EUI-NEO-LICENSE.txt"
+native="$usr/lib/catcursor"
+test -x "$native/CatCursorStudio"
+test ! -d "$native/web"
+test -s "$native/assets/cat.png"
+test -s "$native/assets/audio/meow1.mp3"
+test -s "$native/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"
+test -s "$native/assets/Font Awesome 7 Free-Solid-900.otf"
+for coat in black orange dog pug dachshund hamster rabbit; do
+    test -s "$native/assets/$coat/actions.png"
+    test -s "$native/assets/$coat/badge.png"
+done
 current() { gsettings get org.gnome.desktop.interface cursor-theme; }
 old=$(current)
 "$app" --theme
@@ -60,11 +71,11 @@ EOF
     test "$(cat "$tmp/theme")" = Example
 )
 ./tests/linux.sh "$app"
-# Jammy's WebKit can composite correctly under llvmpipe but leaves trails
-# without GL. Exercise the latter independently, including device scaling.
-WEBKIT_DISABLE_COMPOSITING_MODE=1 CATCURSOR_TEST_SCALE=2 ./tests/linux.sh "$app"
+# Exercise high-DPI sprite placement and yarn hit testing separately.
+CATCURSOR_TEST_SCALE=2 ./tests/linux.sh "$app"
 private_dpkg -P catcursor
 test ! -e "$app"
+test ! -e "$native"
 test ! -e "$usr/share/gnome-shell/extensions/catcursor@local"
 test ! -e "$usr/share/icons/CatCursor"
 echo 'Installed package, desktop launch, theme restore and purge passed'

@@ -1,5 +1,8 @@
 #include "desktop.h"
-#include <webkit2/webkit2.h>
+#include "engine.h"
+#include <cmath>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <libayatana-appindicator/app-indicator.h>
 #include <glib-unix.h>
 #include <X11/Xlib.h>
@@ -7,312 +10,251 @@
 #include <gdk/gdkwayland.h>
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
+
 #include <sstream>
 
 namespace fs = std::filesystem;
 namespace {
 const fs::path root = fs::read_symlink("/proc/self/exe").parent_path();
-const fs::path config = fs::path(g_get_user_config_dir()) / "catcursor/settings.txt";
-const fs::path output = root.parent_path() / "test-output";
-const std::vector<string> coats{"black", "orange", "dog", "pug", "dachshund", "hamster", "rabbit"};
-const std::vector<string> sizes{"50", "75", "100", "125", "150", "200"};
-const std::vector<string> actions{"move",   "left", "right",  "both", "drag", "load",
-                                  "scroll", "meow", "gentle", "hard", "rest"};
 constexpr char desktopId[] = "io.github.catcursor.Desktop";
 bool gnome;
 GtkApplication *app;
-GtkWidget *layer, *preview;
-WebKitWebView *web, *viewer;
+GtkWidget *layer;
 AppIndicator *tray;
 guint trayWatch;
-string site, coat = "black", size = "100", scene;
-int mode = 1, failure;
-bool sound = true, yarn = true, paused, online, attached, active, shown, viewerReady, testing;
-gint64 heartbeat;
+cat::Engine engine;
+cat::Renderer renderer;
+auto& prefs=engine.settings;
+auto& scene=engine.scene;
+bool paused, active, shown, testing, aim, placed, needsUpdate=true, initialized;
+int failure;
+GSubprocess* preview;
+int studioFd=-1;
+guint studioWatch;
+bool studioActive;
+gint64 nextFrame, previousTime;
+std::vector<int> shape;
 
-bool contains(const std::vector<string> &values, const string &s) {
-    return std::find(values.begin(), values.end(), s) != values.end();
-}
-void load() {
-    string pet, percent;
-    int s, y, m;
-    if (std::ifstream(config) >> pet >> s >> y >> percent >> m && contains(coats, pet) &&
-        contains(sizes, percent) && m >= 0 && m <= 2) {
-        coat = pet;
-        sound = s;
-        yarn = y;
-        size = percent;
-        mode = m;
-    }
-}
-void save() {
-    if (testing) return;
-    std::ostringstream data;
-    data << coat << '\n' << sound << '\n' << yarn << '\n' << size << '\n' << mode << '\n';
-    if (g_mkdir_with_parents(config.parent_path().c_str(), 0700) ||
-        !g_file_set_contents(config.c_str(), data.str().c_str(), -1, nullptr))
-        g_warning("Cannot save %s", config.c_str());
-}
 void fail(const string &reason) {
     g_printerr("Cat Cursor: %s\n", reason.c_str());
-    failure = 1;
+    failure=1;
     g_application_quit(G_APPLICATION(app));
 }
-void run(WebKitWebView *view, const string &js) {
-#if WEBKIT_CHECK_VERSION(2, 40, 0)
-    webkit_web_view_evaluate_javascript(view, js.c_str(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);
-#else
-    webkit_web_view_run_javascript(view, js.c_str(), nullptr, nullptr, nullptr);
-#endif
-}
-// Only validated identifiers, integers and literal commands cross this bridge.
-void post(WebKitWebView *view, const string &command) { run(view, "Host.receive('" + command + "')"); }
-void send(const string &command) {
-    if (online) post(web, command);
-}
-string settings() { return "settings " + coat + (sound ? " 1" : " 0"); }
 void updateMenu();
-void openView(const string &hash);
+void save() {
+    if (!testing) prefs.save();
+    needsUpdate=true;
+}
+bool contains(const std::vector<string> &values, const string &s) {
+    return std::find(values.begin(),values.end(),s)!=values.end();
+}
+
+// The X11 and Shell adapters provide physical coordinates in the same space
+// as the shared native engine. Only GTK damage rectangles are logical pixels.
+void input(const string& cmd) {
+    std::istringstream fields(cmd);
+    string op;
+    fields>>op;
+    int a,b,button,buttons,ctrl;
+    needsUpdate=true;
+    if(op=="areas") {
+        std::vector<cat::Area> regions;
+        cat::Area area;
+        while(fields>>area.left>>area.top>>area.right>>area.bottom)
+            regions.push_back(area);
+        engine.bounds(std::move(regions),gtk_widget_get_scale_factor(layer));
+    } else if(op=="yarn") {
+        string reset;
+        if((fields>>a>>reset>>b>>button>>ctrl) && reset=="reset") {
+            // desktop::place cleared the actual input region, even on a repeat recall.
+            shape.clear();
+            engine.recall({float(b),float(button)},ctrl);
+            placed=true;
+        }
+    } else if(op=="cancel") {
+        if(scene.dragging) engine.button(scene.pointer,0,false);
+    } else if((op=="move" || op=="down" || op=="up") && fields>>a>>b>>button>>buttons>>ctrl) {
+        cat::Point p{float(a),float(b)};
+        if(!initialized) { engine.reset(p); initialized=true; }
+        if(op=="move") engine.move(p);
+        else engine.button(p,button,op=="down",ctrl);
+    } else if(op=="wheel" && fields>>a>>b) engine.wheel(float(b?b:a));
+    else if(op=="volume" && fields>>a) engine.volume(a);
+    else if(op=="busy" && fields>>a) engine.busy(a);
+    else if(op=="aim" && fields>>a) aim=a;
+}
+
+struct LayerImage {
+    const cat::Bitmap* image=nullptr;
+    unsigned revision=0;
+    int x=0,y=0,w=0,h=0;
+    void damage() const {
+        if (!w) return;
+        int k=gtk_widget_get_scale_factor(layer);
+        gtk_widget_queue_draw_area(layer,x/k-2,y/k-2,w/k+5,h/k+5);
+    }
+    void update(const cat::Bitmap* next,cat::Point position) {
+        int left=next?int(std::round(position.x))+next->x:0;
+        int top=next?int(std::round(position.y))+next->y:0;
+        if(image==next && x==left && y==top && (!next || revision==next->revision)) return;
+        damage();
+        image=next; x=left; y=top;
+        w=next?next->width:0; h=next?next->height:0;
+        revision=next?next->revision:0;
+        damage();
+    }
+    void paint(cairo_t* cr) const {
+        if(!image || !w) return;
+        auto* surface=cairo_image_surface_create_for_data(
+            const_cast<unsigned char*>(image->pixels.data()),CAIRO_FORMAT_ARGB32,w,h,4*w);
+        cairo_set_source_surface(cr,surface,x,y);
+        cairo_paint(cr);
+        cairo_set_source_rgba(cr,0,0,0,0);
+        cairo_surface_destroy(surface);
+    }
+};
+LayerImage petImage,yarnImage;
+cat::Point dot;
+bool showDot;
+gboolean paint(GtkWidget* widget,cairo_t* cr,gpointer) {
+    cairo_save(cr);
+    cairo_set_operator(cr,CAIRO_OPERATOR_CLEAR);
+    cairo_paint(cr);
+    cairo_set_operator(cr,CAIRO_OPERATOR_OVER);
+    double scale=gtk_widget_get_scale_factor(widget);
+    cairo_scale(cr,1/scale,1/scale);
+    if(scene.ballBehind) yarnImage.paint(cr);
+    petImage.paint(cr);
+    if(!scene.ballBehind) yarnImage.paint(cr);
+    if(showDot) {
+        cairo_arc(cr,dot.x,dot.y,3*scale,0,2*G_PI);
+        cairo_set_source_rgb(cr,.08,.08,.08);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr,1.4*scale);
+        cairo_set_source_rgb(cr,1,1,1);
+        cairo_stroke(cr);
+    }
+    cairo_restore(cr);
+    return TRUE;
+}
+void render() {
+    auto now=g_get_monotonic_time();
+    if (!needsUpdate && now<nextFrame) return;
+    needsUpdate=false;
+    engine.tick(previousTime ? float(now-previousTime)/1000000 : .016f);
+    previousTime=now;
+    nextFrame=now+1000*engine.delay();
+    try {
+        petImage.update(initialized ? &renderer.pet(engine):nullptr,scene.pet);
+        yarnImage.update(placed && prefs.yarn ? &renderer.yarn(engine):nullptr,scene.ball);
+    } catch(const std::exception& ex) { fail(ex.what()); return; }
+    auto mark=[](cat::Point p) {
+        int k=gtk_widget_get_scale_factor(layer);
+        gtk_widget_queue_draw_area(layer,int(p.x)/k-6,int(p.y)/k-6,13,13);
+    };
+    if(showDot!=aim || (aim && (dot.x!=scene.pointer.x || dot.y!=scene.pointer.y))) {
+        if(showDot) mark(dot);
+        dot=scene.pointer;
+        if(aim) mark(dot);
+        showDot=aim;
+    }
+    std::vector<int> hit;
+    if(placed && prefs.yarn) {
+        hit={int(scene.ball.x),int(scene.ball.y),int(scene.radius)};
+        for(auto p:scene.tail) { hit.push_back(int(p.x)); hit.push_back(int(p.y)); }
+    }
+    if(hit!=shape) { desktop::shape(hit); shape=std::move(hit); }
+}
 void refresh() {
-    if (!layer || testing) return;
-    bool show = !paused && !(preview && gtk_window_is_active(GTK_WINDOW(preview)));
-    if (show != shown) {
-        shown = show;
-        gtk_widget_set_visible(layer, show);
-        if (show) {
+    if(!layer || testing) return;
+    bool show=!paused && !studioActive;
+    if(show!=shown) {
+        shown=show;
+        gtk_widget_set_visible(layer,show);
+        if(show) {
+            previousTime=0;
             desktop::resize();
-            send("resume");
-            heartbeat = 0;
+            needsUpdate=true;
+            shape.clear();
         }
     }
-    active = shown && attached && g_get_monotonic_time() - heartbeat < 1600000;
-    desktop::tick(active, mode);
+    active=shown;
+    desktop::tick(active,prefs.cursor);
+    if(active) render();
 }
 void toggle() {
-    paused = !paused;
+    paused=!paused;
     refresh();
     updateMenu();
 }
 void recall() {
-    if (preview) gtk_window_iconify(GTK_WINDOW(preview));
-    paused = false;
-    yarn = true;
+    // Wayland cannot reliably unminimize a client on a later tray request.
+    // Resume the overlay until Studio reports its next focus change.
+    studioActive=false;
+    paused=false;
+    prefs.yarn=true;
     refresh();
     desktop::place(true);
-    save();
+    save(); updateMenu();
+}
+void syncPreview() {
+    bool enabled=prefs.yarn;
+    prefs.load();
+    if(!enabled && prefs.yarn && layer) desktop::place(false);
+    needsUpdate=true;
     updateMenu();
 }
-
-// The test host shares the controller checks with Windows and captures the
-// actual WebKit pixels, not a second rendering of the rig.
-void testMessage(WebKitWebView *view, const string &msg) {
-    if (msg == "sheet")
-        openView("#sheet");
-    else if (msg == "done")
-        g_application_quit(G_APPLICATION(app));
-    else if (msg.rfind("result ", 0) == 0) {
-        std::ofstream(output / "result.json") << msg.substr(7);
-        g_print("%s\n", msg.c_str());
-    } else if (contains({"intro", "desktop", "recall", "sheet-view", "bones", "play"}, msg)) {
-        webkit_web_view_get_snapshot(
-            view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr,
-            [](GObject *object, GAsyncResult *res, gpointer data) {
-                auto *image = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(object), res, nullptr);
-                if (!image ||
-                    cairo_surface_write_to_png(image, static_cast<char *>(data)) != CAIRO_STATUS_SUCCESS)
-                    fail("Screenshot failed");
-                if (image) cairo_surface_destroy(image);
-                g_free(data);
-            },
-            g_strdup((output / (msg + ".png")).c_str()));
-    }
+void closeChannel() {
+    if(studioWatch) g_source_remove(studioWatch);
+    studioWatch=0;
+    if(studioFd>=0) close(studioFd);
+    studioFd=-1;
+    studioActive=false;
 }
-void message(WebKitUserContentManager *, WebKitJavascriptResult *result, gpointer data) {
-    auto *view = WEBKIT_WEB_VIEW(data);
-    if (view != web && view != viewer) return;
-    g_autofree char *raw = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
-    string msg(raw);
-    std::istringstream parts(msg);
-    string cmd, arg;
-    parts >> cmd >> arg;
-    if (cmd == "error") {
-        fail(msg);
+void openView(const string& hash) {
+    char page=hash=="#sheet"?'1':hash=="#x-mechanism"?'2':'0';
+    if(preview) {
+        if(studioFd>=0) send(studioFd,&page,1,MSG_NOSIGNAL);
         return;
     }
-    if (testing && cmd == "test") {
-        testMessage(view, msg.substr(5));
+    int pair[2];
+    if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) { fail("Studio channel unavailable"); return; }
+    g_autoptr(GSubprocessLauncher) launcher=g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+    g_subprocess_launcher_unsetenv(launcher,"WAYLAND_SOCKET");
+    g_subprocess_launcher_unsetenv(launcher,"CATCURSOR_GNOME");
+    g_subprocess_launcher_setenv(launcher,"CATCURSOR_STUDIO_FD","3",TRUE);
+    g_subprocess_launcher_take_fd(launcher,pair[1],3);
+    g_autoptr(GError) error=nullptr;
+    preview=g_subprocess_launcher_spawn(launcher,&error,(root/"CatCursorStudio").c_str(),
+        page=='1'?"--sheet":page=='2'?"--bones":"--play",nullptr);
+    if(!preview) {
+        close(pair[0]);
+        if(!layer) fail(error->message);
+        else g_printerr("Cat Cursor Studio: %s\n",error->message);
         return;
     }
-    if (cmd == "ready") {
-        if (view == web) {
-            online = true;
-            send(settings());
-            send("size " + size);
-            desktop::resize();
-            if (yarn)
-                desktop::place(false);
-            else
-                send("yarn 0");
-        } else {
-            viewerReady = true;
-            post(viewer, settings());
-            post(viewer, "view " + scene);
+    studioFd=pair[0];
+    studioWatch=g_unix_fd_add(studioFd,GIOCondition(G_IO_IN|G_IO_HUP|G_IO_ERR),
+        [](gint fd,GIOCondition,gpointer)->gboolean {
+            char message;
+            if(recv(fd,&message,1,0)!=1) { studioWatch=0; return G_SOURCE_REMOVE; }
+            studioActive=message=='1';
+            syncPreview();
+            refresh();
+            return G_SOURCE_CONTINUE;
+        },nullptr);
+    g_subprocess_wait_async(preview,nullptr,[](GObject* child,GAsyncResult* result,gpointer) {
+        if(!g_subprocess_wait_finish(G_SUBPROCESS(child),result,nullptr) ||
+           !g_subprocess_get_successful(G_SUBPROCESS(child))) {
+            g_printerr("Cat Cursor Studio exited unsuccessfully. Check OpenGL support.\n");
+            if(!layer) failure=1;
         }
-        if (testing) {
-            std::ifstream script(root.parent_path() / "tests/linux.js");
-            std::ifstream check(root.parent_path() / "tests/check.js");
-            std::ostringstream js;
-            if (!script || !check) {
-                fail("Run --test from a source build with tests/ present");
-                return;
-            }
-            if (view == web) js << "const checkDesktop=()=>{\n" << check.rdbuf() << "\n};\n";
-            js << script.rdbuf();
-            run(view, js.str());
-        }
-    } else if (view == web && cmd == "alive") {
-        heartbeat = g_get_monotonic_time();
-        parts >> attached;
-    } else if (view == web && cmd == "ball" && !testing) {
-        std::vector<int> ball;
-        if (arg != "-") {
-            std::istringstream values(msg.substr(5));
-            for (int n; values >> n;)
-                ball.push_back(n);
-        }
-        desktop::shape(ball);
-    } else if (view == viewer && cmd == "settings" && contains(coats, arg)) {
-        coat = arg;
-        parts >> sound;
-        save();
-        send(settings());
-        updateMenu();
-    }
-}
-
-gboolean policy(WebKitWebView *view, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
-                gpointer) {
-    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
-    auto *action =
-        webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-    string uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
-        uri.substr(0, uri.find_first_of("?#")) == site)
-        return FALSE;
-    if (view == viewer && uri == "https://x.com/bitan_builds" &&
-        webkit_navigation_action_is_user_gesture(action))
-        gtk_show_uri_on_window(GTK_WINDOW(preview), uri.c_str(), GDK_CURRENT_TIME, nullptr);
-    webkit_policy_decision_ignore(decision);
-    return TRUE;
-}
-// WebKitGTK's Skia ShareableBitmap::paint ignored CompositeOperator::Copy
-// until 2.52.6. Transparent updates accumulate inside its software backing
-// store, before GTK sees the frame. Check the installed library, not the SDK.
-bool needsTransparencyFix() {
-    const auto minor = webkit_get_minor_version();
-    return webkit_get_major_version() == 2 && minor >= 46 &&
-           (minor < 52 || (minor == 52 && webkit_get_micro_version() < 6));
-}
-
-// When GL is also unavailable, bypass that backing store with a transparent
-// snapshot of the WebView itself (never the desktop). Bound in-flight work to
-// one frame and stop requesting frames when GTK unmaps the overlay.
-gboolean snapshotTick(GtkWidget *widget, GdkFrameClock *, gpointer) {
-    static bool pending = false;
-    if (!online || pending) return G_SOURCE_CONTINUE;
-    pending = true;
-    webkit_web_view_get_snapshot(
-        WEBKIT_WEB_VIEW(widget), WEBKIT_SNAPSHOT_REGION_VISIBLE,
-        WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr,
-        [](GObject *object, GAsyncResult *res, gpointer) {
-            pending = false;
-            auto *frame = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(object), res, nullptr);
-            if (!frame) return fail("Cannot render transparent overlay");
-            // Snapshot pixels are already at device resolution, but the returned
-            // Cairo surface has scale 1 even on HiDPI displays.
-            const int scale = gtk_widget_get_scale_factor(GTK_WIDGET(object));
-            cairo_surface_set_device_scale(frame, scale, scale);
-            g_object_set_data_full(object, "cat-frame", frame, [](gpointer data) {
-                cairo_surface_destroy(static_cast<cairo_surface_t *>(data));
-            });
-            gtk_widget_queue_draw(GTK_WIDGET(object));
-        }, nullptr);
-    return G_SOURCE_CONTINUE;
-}
-
-gboolean paintSnapshot(GtkWidget *widget, cairo_t *cr, gpointer) {
-    auto *frame = static_cast<cairo_surface_t *>(g_object_get_data(G_OBJECT(widget), "cat-frame"));
-    if (frame) {
-        cairo_set_source_surface(cr, frame, 0, 0);
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-        cairo_paint(cr);
-    }
-    return TRUE;
-}
-
-WebKitWebView *create(GtkWidget *window, bool desktop) {
-    auto *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr);
-    auto *view = WEBKIT_WEB_VIEW(
-        g_object_new(WEBKIT_TYPE_WEB_VIEW, "website-policies", policies, "is-ephemeral", TRUE, nullptr));
-    g_object_unref(policies);
-    auto *options = webkit_web_view_get_settings(view);
-    if (testing) webkit_settings_set_enable_write_console_messages_to_stdout(options, TRUE);
-    webkit_settings_set_media_playback_requires_user_gesture(options, FALSE);
-    webkit_settings_set_allow_file_access_from_file_urls(options, TRUE);
-    if (desktop) {
-        // The overlay is almost entirely transparent. Compositing a full
-        // desktop texture on every frame is expensive, especially on HiDPI
-        // and software GL. Keep WebKit's incremental Cairo paint path here;
-        // the standalone viewer retains its normal acceleration policy.
-        const bool affected = needsTransparencyFix();
-        webkit_settings_set_hardware_acceleration_policy(
-            options, affected ? WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS
-                              : WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
-        if (affected && webkit_settings_get_hardware_acceleration_policy(options) ==
-                            WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER) {
-            gtk_widget_add_tick_callback(GTK_WIDGET(view), snapshotTick, nullptr, nullptr);
-            g_signal_connect(view, "draw", G_CALLBACK(paintSnapshot), nullptr);
-        }
-        GdkRGBA transparent{};
-        webkit_web_view_set_background_color(view, &transparent);
-        gtk_widget_set_can_focus(GTK_WIDGET(view), FALSE);
-    }
-    auto *manager = webkit_web_view_get_user_content_manager(view);
-    g_signal_connect(manager, "script-message-received::cat", G_CALLBACK(message), view);
-    webkit_user_content_manager_register_script_message_handler(manager, "cat");
-    g_signal_connect(view, "decide-policy", G_CALLBACK(policy), nullptr);
-    g_signal_connect(view, "context-menu", G_CALLBACK(gtk_true), nullptr);
-    g_signal_connect(view, "web-process-terminated",
-                     G_CALLBACK(+[](WebKitWebView *, WebKitWebProcessTerminationReason, gpointer) {
-                         fail("WebKit web process terminated");
-                     }),
-                     nullptr);
-    gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
-    gtk_widget_show_all(window);
-    string url =
-        site + (desktop ? "?desktop" : "?viewer") + (testing ? "&test" : "") + (desktop ? "" : scene);
-    webkit_web_view_load_uri(view, url.c_str());
-    return view;
-}
-void openView(const string &hash) {
-    scene = hash;
-    if (!preview) {
-        preview = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        gtk_window_set_title(GTK_WINDOW(preview), "Cat Cursor · 试玩与图鉴");
-        gtk_window_set_default_size(GTK_WINDOW(preview), 1100, 740);
-        gtk_window_set_icon_from_file(GTK_WINDOW(preview), (root / "web/cat.png").c_str(), nullptr);
-        g_signal_connect(preview, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
-                             viewer = nullptr;
-                             preview = nullptr;
-                             viewerReady = false;
-                             if (!layer) g_application_quit(G_APPLICATION(app));
-                         }),
-                         nullptr);
-        viewer = create(preview, false);
-    } else if (viewerReady)
-        post(viewer, "view " + scene);
-    gtk_window_present(GTK_WINDOW(preview));
+        closeChannel();
+        g_clear_object(&preview);
+        syncPreview();
+        if(!layer) g_application_quit(G_APPLICATION(app));
+        else refresh();
+    },nullptr);
 }
 
 struct Item {
@@ -350,77 +292,37 @@ GtkWidget *group(GtkWidget *menu, const char *label) {
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(entry(menu, label)), sub);
     return sub;
 }
-void sync() {
-    save();
-    send(settings());
-    if (viewerReady) post(viewer, settings());
-}
 void makeTray() {
     auto *menu = gtk_menu_new();
     auto *play = entry(menu, "Cat Cursor · 试玩", [] { openView("#play"); });
     auto *pets = group(menu, "切换角色");
-    const char *names[] = {"黑猫", "橘色虎斑猫", "棕色小狗", "巴哥犬", "腊肠犬", "金丝熊", "灰兔"};
-    for (size_t i = 0; i < coats.size(); ++i)
-        entry(
-            pets, names[i],
-            [i] {
-                coat = coats[i];
-                sync();
-            },
-            [i] { return coat == coats[i]; });
-    auto *scales = group(menu, "宠物大小");
-    for (auto value : sizes)
-        entry(
-            scales, value + "%",
-            [value] {
-                size = value;
-                send("size " + size);
-                save();
-            },
-            [value] { return size == value; });
-    auto *modes = group(menu, "指针样式");
-    const char *labels[] = {"系统箭头", "仅显示宠物", "定位圆点"};
-    for (int i : {1, 2, 0})
-        entry(
-            modes, labels[i],
-            [i] {
-                mode = i;
-                save();
-            },
-            [i] { return mode == i; });
-    entry(
-        menu, "音效",
-        [] {
-            sound = !sound;
-            sync();
-        },
-        [] { return sound; });
-    entry(
-        menu, "毛线球",
-        [] {
-            yarn = !yarn;
-            if (yarn)
-                desktop::place(false);
-            else {
-                desktop::shape({});
-                send("yarn 0");
-            }
-            save();
-        },
-        [] { return yarn; });
-    entry(menu, "找回毛线球", recall);
-    auto *demos = group(menu, "演示动作");
-    const char *titles[] = {"走动", "左爪",   "右爪",          "双爪",        "拖毛线球", "加载",
-                            "翻滚", "叫一声", "轻摇 · 打呼噜", "猛摇 · 转晕", "趴下休息"};
-    for (size_t i = 0; i < actions.size(); ++i)
-        entry(demos, titles[i], [i] {
-            if (paused) toggle();
-            if (actions[i] == "drag" && !yarn) {
-                yarn = true;
+    for(int i=0;i<7;++i)
+        entry(pets,cat::names[i],[i]{ prefs.coat=i; save(); },[i]{ return prefs.coat==i; });
+    auto *scales=group(menu,"宠物大小");
+    for(int n:{50,75,100,125,150,200})
+        entry(scales,to_string(n)+"%",[n]{ prefs.scale=n; save(); },[n]{ return prefs.scale==n; });
+    auto *modes=group(menu,"指针样式");
+    const char *labels[]={"系统箭头","仅显示宠物","定位圆点"};
+    for(int i:{1,2,0})
+        entry(modes,labels[i],[i]{ prefs.cursor=i; save(); },[i]{ return prefs.cursor==i; });
+    entry(menu,"音效",[]{ prefs.sound=!prefs.sound; save(); },[]{ return prefs.sound; });
+    entry(menu,"毛线球",[]{
+        prefs.yarn=!prefs.yarn;
+        if(prefs.yarn) desktop::place(false);
+        save();
+    },[]{ return prefs.yarn; });
+    entry(menu,"找回毛线球",recall);
+    auto *demos=group(menu,"演示动作");
+    for(int i=0;i<11;++i)
+        entry(demos,cat::labels[i],[i]{
+            if(paused) toggle();
+            if(i==4 && !prefs.yarn) {
+                prefs.yarn=true;
                 desktop::place(false);
                 save();
             }
-            send("action " + actions[i]);
+            engine.action(i);
+            needsUpdate=true;
         });
     entry(menu, "动作图鉴", [] { openView("#sheet"); });
     entry(menu, "方形视图与骨骼", [] { openView("#x-mechanism"); });
@@ -431,7 +333,7 @@ void makeTray() {
     entry(menu, "退出并恢复箭头", [] { g_application_quit(G_APPLICATION(app)); });
     updateMenu();
     gtk_widget_show_all(menu);
-    tray = app_indicator_new("catcursor", (root / "web/cat.png").c_str(),
+    tray = app_indicator_new("catcursor", (root / "assets/cat.png").c_str(),
                              APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
     app_indicator_set_title(tray, "Cat Cursor");
     app_indicator_set_menu(tray, GTK_MENU(menu));
@@ -459,16 +361,7 @@ void start() {
     gtk_window_set_skip_pager_hint(window, TRUE);
     gtk_window_set_decorated(window, FALSE);
     gtk_widget_set_app_paintable(layer, TRUE);
-    // App-paintable windows do not erase their background. Clear the GTK
-    // damage clip before drawing the transparent WebView, otherwise painting
-    // transparent pixels OVER the previous frame can leave trails on X11.
-    g_signal_connect(layer, "draw", G_CALLBACK(+[](GtkWidget *, cairo_t *cr, gpointer) -> gboolean {
-                         cairo_save(cr);
-                         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-                         cairo_paint(cr);
-                         cairo_restore(cr);
-                         return FALSE;
-                     }), nullptr);
+    g_signal_connect(layer,"draw",G_CALLBACK(paint),nullptr);
     gtk_widget_set_visual(layer, gdk_screen_get_rgba_visual(gtk_widget_get_screen(layer)));
     g_signal_connect(layer, "composited-changed", G_CALLBACK(+[](GtkWidget *widget, gpointer) {
                          if (!gdk_screen_is_composited(gtk_widget_get_screen(widget)))
@@ -476,57 +369,51 @@ void start() {
                      }),
                      nullptr);
     gtk_widget_realize(layer);
-    if (!desktop::start(layer, send, testing ? nullptr : toggle)) {
+    if (!desktop::start(layer, input, testing ? nullptr : toggle)) {
         fail("XInput2 or XFixes unavailable");
         return;
     }
-    if (testing) {
-        sound = false;
-        g_mkdir_with_parents(output.c_str(), 0755);
-        g_timeout_add_seconds(
-            60,
-            [](gpointer) -> gboolean {
-                fail("Test timeout");
-                return G_SOURCE_REMOVE;
-            },
-            nullptr);
-    } else {
-        // The indicator library's legacy XEmbed fallback has no Wayland window.
-        if (gnome) {
-            trayWatch = g_bus_watch_name(
-                G_BUS_TYPE_SESSION, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
-                [](GDBusConnection *, const gchar *, const gchar *, gpointer) {
-                    if (!tray) makeTray();
-                },
-                nullptr, nullptr, nullptr);
-        } else {
-            makeTray();
-        }
-        desktop::watchVolume([](const string &cmd) {
-            if (active) send(cmd);
-        });
-        g_timeout_add(
-            12,
-            [](gpointer) -> gboolean {
-                refresh();
-                return G_SOURCE_CONTINUE;
-            },
-            nullptr);
-        g_timeout_add_seconds(
-            1,
-            [](gpointer) -> gboolean {
-                if (shown && !gnome) gdk_window_raise(gtk_widget_get_window(layer));
-                return G_SOURCE_CONTINUE;
-            },
-            nullptr);
-    }
-    web = create(layer, true);
-    shown = true;
-    g_timeout_add_seconds(
-        15,
-        [](gpointer) -> gboolean {
-            if (!online) fail("Animation did not load. Check WebKitGTK and dist/web.");
+    if(testing) {
+        prefs.sound=false;
+        initialized=true;
+        engine.reset({240,240});
+        desktop::place(false);
+        gtk_widget_show(layer);
+        render();
+        g_timeout_add(300,[](gpointer)->gboolean{
+            g_application_quit(G_APPLICATION(app));
             return G_SOURCE_REMOVE;
+        },nullptr);
+        return;
+    }
+    if(prefs.yarn) desktop::place(false);
+    refresh();
+    // The indicator library's legacy XEmbed fallback has no Wayland window.
+    if (gnome) {
+        trayWatch = g_bus_watch_name(
+            G_BUS_TYPE_SESSION, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
+            [](GDBusConnection *, const gchar *, const gchar *, gpointer) {
+                if (!tray) makeTray();
+            },
+            nullptr, nullptr, nullptr);
+    } else {
+        makeTray();
+    }
+    desktop::watchVolume([](const string &cmd) {
+        if (active) input(cmd);
+    });
+    g_timeout_add(
+        16,
+        [](gpointer) -> gboolean {
+            refresh();
+            return G_SOURCE_CONTINUE;
+        },
+        nullptr);
+    g_timeout_add_seconds(
+        1,
+        [](gpointer) -> gboolean {
+            if (shown && !gnome) gdk_window_raise(gtk_widget_get_window(layer));
+            return G_SOURCE_CONTINUE;
         },
         nullptr);
 }
@@ -550,7 +437,7 @@ int command(GApplication *application, GApplicationCommandLine *line, gpointer) 
     }
     if (!layer && !preview) {
         g_application_hold(application);
-        if (!testing) load();
+        if (!testing) prefs.load();
         auto *screen = gdk_screen_get_default();
         if (arg != "--play" && arg != "--sheet" && arg != "--bones") {
             if (gnome && GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default())) {
@@ -616,14 +503,18 @@ int main(int argc, char **argv) {
     testing = argc == 2 && string(argv[1]) == "--test";
     XInitThreads();
     g_set_application_name("Cat Cursor");
-    g_autofree char *uri = g_filename_to_uri((root / "web/index.html").c_str(), nullptr, nullptr);
-    site = uri;
+    fs::current_path(root);
     app = gtk_application_new(testing ? "io.github.catcursor.Test" : desktopId,
                               G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app, "command-line", G_CALLBACK(command), nullptr);
     g_unix_signal_add(SIGTERM, quit, nullptr);
     g_unix_signal_add(SIGINT, quit, nullptr);
     int code = g_application_run(G_APPLICATION(app), argc, argv);
+    closeChannel();
+    if(preview) {
+        g_subprocess_send_signal(preview,SIGTERM);
+        g_object_unref(preview);
+    }
     if (layer) desktop::stop();
     if (trayWatch) g_bus_unwatch_name(trayWatch);
     if (tray) g_object_unref(tray);

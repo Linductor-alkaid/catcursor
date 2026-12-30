@@ -159,7 +159,7 @@ def gnome(bus, theme):
             continue
         if launched:
             # Launch acknowledges spawning. A registered desktop layer (2)
-            # can still be waiting on WebKit or paused in the overview. Never
+            # can still be starting the desktop client or paused in the overview. Never
             # offer a second cursor on top of an existing layer.
             for _ in range(30):
                 if subprocess.call([APP, '--active'], timeout=5) in (0, 2):

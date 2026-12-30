@@ -1,4 +1,4 @@
-upstream/* -text
-*.woff2 binary
 *.ico binary
+*.mp3 binary
+*.js text eol=lf
 *.sh text eol=lf

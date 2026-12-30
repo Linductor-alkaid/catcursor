@@ -13,7 +13,7 @@ def build(theme):
     (theme / 'index.theme').write_text(
         '[Icon Theme]\nName=Cat Cursor\nComment=Unofficial study · Support Bitan Paul\n'
         'Inherits=Adwaita,breeze_cursors,DMZ-White\n', encoding='utf-8')
-    icon = Image.open('dist/web/cat.png').convert('RGBA')
+    icon = Image.open('dist/assets/cat.png').convert('RGBA')
     assert icon.size == (256, 256)
     # The left ear is the hotspot. Keep its position fixed during the blink.
     blink = icon.copy()

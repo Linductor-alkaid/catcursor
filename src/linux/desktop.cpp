@@ -28,7 +28,7 @@ static std::atomic<gint64> lease{0};
 static std::thread guard;
 
 // The X server undoes HideCursor on disconnect (even after SIGKILL). A separate
-// connection also lets us restore it if either GTK or the web process stalls.
+// connection also lets us restore it if either the desktop client stalls.
 static void watchCursor() {
     Display *d = XOpenDisplay(nullptr);
     if (!d) return;
@@ -208,7 +208,7 @@ static void click(int button, bool down) {
 }
 
 // Only the Shell-launched child receives this pipe. Parse numeric fields here;
-// never pass an arbitrary input line to the WebKit JavaScript bridge.
+// never forward an arbitrary line to the input handler.
 static void shellEvent(const char *line) {
     std::istringstream fields(line);
     string verb;

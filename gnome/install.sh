@@ -3,7 +3,7 @@
 # Never enable the extension or change the user's session here.
 set -eu
 cd "$(dirname "$0")/.."
-if ! test -x dist/catcursor || ! test -f dist/web/index.html; then
+if ! test -x dist/catcursor || ! test -x dist/CatCursorStudio || ! test -f dist/assets/black/badge.png; then
     echo 'Run ./build.sh first.' >&2
     exit 1
 fi
@@ -19,8 +19,8 @@ tmp=$(mktemp -d "$base/.catcursor.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/new/app"
 cp gnome/metadata.json gnome/extension.js "$tmp/new/"
-install -m 755 dist/catcursor "$tmp/new/app/catcursor"
-cp -R dist/web docs LICENSE README.md "$tmp/new/app/"
+install -m 755 dist/catcursor dist/CatCursorStudio "$tmp/new/app/"
+cp -R dist/assets LICENSE dist/README.md dist/EUI-NEO-LICENSE.txt dist/QuickJS-LICENSE.txt dist/PlutoVG-LICENSE.txt "$tmp/new/app/"
 if [ -d "$dest" ]; then mv "$dest" "$tmp/previous"; fi
 if ! mv "$tmp/new" "$dest"; then
     if [ -d "$tmp/previous" ]; then mv "$tmp/previous" "$dest"; fi

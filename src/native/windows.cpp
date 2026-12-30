@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -30,6 +31,42 @@ constexpr UINT volumeEvent = WM_APP + 2;
 constexpr int sizes[] = {50,75,100,125,150,200};
 constexpr const wchar_t* views[] = {L"--play", L"--sheet", L"--bones"};
 constexpr const char* commands[] = {"exit", "toggle", "recall", "show", "sheet", "bones", "active"};
+
+// Windows 8 起桌面 z 序按 band（ZBID_*）分层，band 之间不能交错：开始菜单、搜索、
+// 通知中心、控制中心等系统浮层位于比普通置顶窗口更高的 band，普通进程用
+// SetWindowPos(HWND_TOPMOST) 只能在自己 band 内重新排队，永远压不过它们。
+// 只有带 uiAccess="true" 清单、经 Authenticode 签名并安装在 Program Files 等安全
+// 目录的进程才能拿到 UIAccess 令牌，被允许把窗口直接建进最高的 ZBID_UIACCESS(2)；
+// 普通进程调用返回 ERROR_ACCESS_DENIED，这里静默回退到桌面 band。
+constexpr DWORD uiAccessBand = 2;
+using CreateWindowInBandExFn = HWND(WINAPI*)(DWORD,LPCWSTR,LPCWSTR,DWORD,int,int,int,int,
+                                             HWND,HMENU,HINSTANCE,LPVOID,DWORD,DWORD);
+
+CreateWindowInBandExFn createInBandApi() {
+    static const auto api = [] {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        return user32 ? reinterpret_cast<CreateWindowInBandExFn>(
+            GetProcAddress(user32, "CreateWindowInBandEx")) : nullptr;
+    }();
+    return api;
+}
+
+// 返回窗口是否成功进入 ZBID_UIACCESS band。普通构建或未签名运行时回退到
+// CreateWindowExW，行为与以前完全一致（只是普通桌面 band 的置顶窗口）。
+HWND createOverlay(DWORD exStyle, LPCWSTR cls, LPCWSTR title, bool& uiBand) {
+    uiBand = false;
+    if (auto create = createInBandApi()) {
+        if (HWND hwnd = create(exStyle, cls, title, WS_POPUP, 0, 0, 1, 1,
+                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr,
+                               uiAccessBand, 0)) {
+            uiBand = true;
+            return hwnd;
+        }
+    }
+    return CreateWindowExW(exStyle, cls, title, WS_POPUP, 0, 0, 1, 1,
+                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
 
 std::wstring wide(const std::string& text) {
     std::wstring result(MultiByteToWideChar(CP_UTF8,0,text.c_str(),int(text.size()),nullptr,0),0);
@@ -130,6 +167,7 @@ class Layer {
     unsigned nextRetry=0;
 public:
     HWND hwnd{};
+    bool uiBand = false; // 窗口位于 ZBID_UIACCESS，能盖住 shell 浮层
     ~Layer() {
         if (hwnd) DestroyWindow(hwnd);
         if (original) SelectObject(dc,original);
@@ -137,9 +175,8 @@ public:
         if (dc) DeleteDC(dc);
     }
     void create(const wchar_t* title, const wchar_t* cls=windowClass) {
-        hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-                              WS_EX_TRANSPARENT | WS_EX_TOPMOST,cls,title,
-                              WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        hwnd = createOverlay(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                             WS_EX_TRANSPARENT | WS_EX_TOPMOST,cls,title,uiBand);
         if (!dc || !hwnd) throw std::runtime_error("Cannot create desktop layer");
         // Keep the overlay out of the group DWM fades during desktop Peek.
         const BOOL excluded=TRUE;
@@ -233,10 +270,33 @@ public:
     }
 };
 
+// 光标下方属于其他进程的顶层窗口根。UIAccess band 下毛线球窗口本身可能位于
+// 开始菜单等系统面板之上，WindowFromPoint 会先命中本进程窗口；此时沿 z 序向下
+// 找到下一个可见、可用且包含该点的顶层窗口再判断。
+HWND foreignRootAt(POINT p) {
+    const DWORD self = GetCurrentProcessId();
+    HWND hit = WindowFromPoint(p);
+    for (int step = 0; hit && step < 128; ++step) {
+        DWORD owner{};
+        GetWindowThreadProcessId(hit, &owner);
+        if (owner != self) return GetAncestor(hit, GA_ROOT);
+        HWND next{};
+        for (HWND w = GetWindow(hit, GW_HWNDNEXT); w; w = GetWindow(w, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(w) || !IsWindowEnabled(w) || IsIconic(w)) continue;
+            RECT r{};
+            if (!GetWindowRect(w, &r) || !PtInRect(&r, p)) continue;
+            next = w;
+            break;
+        }
+        hit = next;
+    }
+    return nullptr;
+}
+
 // Preserve clicks on system controls if a flyout opens under the interactive
 // yarn. This affects hit testing only, never the pet or its coordinates.
 bool shellControlAt(POINT p) {
-    const HWND root=GetAncestor(WindowFromPoint(p),GA_ROOT);
+    const HWND root=foreignRootAt(p);
     DWORD pid{};
     if (!root || !GetWindowThreadProcessId(root,&pid) || pid==GetCurrentProcessId()) return false;
     static HWND previous{};
@@ -464,6 +524,7 @@ struct Desktop {
     bool busy=false, benchmark=false;
     HWND frontLayer{};
     bool invalid=true, redraw=true, close=false, menuRequested=false;
+    DWORD orderChecked=0; // 上次 z 序巡检时间，避免正常绘制时每帧扫描
     int choice=0;
     std::optional<int> level;
 
@@ -630,8 +691,17 @@ struct Desktop {
         yarn.hide();
         frontLayer=nullptr;
     }
-    void maintainOrder() {
+    void maintainOrder(bool force=false) {
         if (!IsWindowVisible(pet.hwnd)) return;
+        // WinEvent 触发的修正与测试走即时路径；正常绘制每帧调用时限制为 250 ms
+        // 一次，省掉每帧遍历 z 序和读取各窗口矩形的系统调用。UIAccess band 下
+        // 宠物本来就在 shell 浮层之上，扫描通常在第一个窗口处结束，也不会反复
+        // SetWindowPos。
+        if (!force && !smoke) {
+            const DWORD now=GetTickCount();
+            if (orderChecked && now-orderChecked<250) return;
+            orderChecked=now;
+        }
         if (engine.settings.yarn && IsWindowVisible(yarn.hwnd)) {
             Layer& front=engine.scene.ballBehind ? pet : yarn;
             Layer& back=engine.scene.ballBehind ? yarn : pet;
@@ -693,7 +763,7 @@ struct Desktop {
             }
             if (choice) { command(choice); choice=0; }
             if (close) break;
-            if (order.take() && active && !locked && !paused) maintainOrder();
+            if (order.take() && active && !locked && !paused) maintainOrder(true);
             auto now=Clock::now();
             if (smoke && now>=end) break;
             if (!smoke && now>=audio) {
@@ -714,6 +784,7 @@ struct Desktop {
                 if (show && !active) {
                     active=true;
                     redraw=true;
+                    orderChecked=0; // 恢复显示后立即做一次完整的 z 序检查
                     next=now;
                     previousTick=now-16ms;
                     SetEvent(events[6]);
@@ -882,6 +953,116 @@ int testDesktop() {
     return 0;
 }
 
+// 诊断：报告浮层窗口实际进入了哪个 z 序 band。普通构建或未签名/不在安全
+// 目录运行时输出 uiAccess=0 band=0（Windows 的 ZBID_DESKTOP）；签名并安装到
+// Program Files 的 UIAccess 构建输出 uiAccess=1 band=2（ZBID_UIACCESS）。
+int testBand() {
+    using GetWindowBandFn = BOOL(WINAPI*)(HWND,DWORD*);
+    auto getBand = reinterpret_cast<GetWindowBandFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowBand"));
+    Layer probe;
+    probe.create(L"Cat Cursor · Band probe");
+    DWORD band = DWORD(-1);
+    if (getBand) {
+        DWORD value{};
+        if (getBand(probe.hwnd,&value)) band=value;
+    }
+    std::string report = std::string("uiAccess=") + (probe.uiBand ? "1" : "0") +
+                         " band=" + std::to_string(int(band)) + "\n";
+    DWORD written{};
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), report.data(), DWORD(report.size()), &written, nullptr);
+    return 0;
+}
+
+// 开始菜单宿主进程的可见顶层窗口（Win10/11 为 StartMenuExperienceHost.exe）。
+BOOL CALLBACK findStartWindow(HWND w, LPARAM out) {
+    if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;
+    RECT r{};
+    if (!GetWindowRect(w,&r) || r.right-r.left<200 || r.bottom-r.top<200) return TRUE;
+    DWORD pid{};
+    GetWindowThreadProcessId(w,&pid);
+    KernelHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid)};
+    wchar_t path[MAX_PATH];
+    DWORD size=MAX_PATH;
+    if (!process.h || !QueryFullProcessImageNameW(process.h,0,path,&size)) return TRUE;
+    const auto slash=wcsrchr(path,L'\\');
+    if (_wcsicmp(slash ? slash+1 : path,L"StartMenuExperienceHost.exe")) return TRUE;
+    *reinterpret_cast<HWND*>(out)=w;
+    return FALSE;
+}
+
+void sendKey(WORD vk) {
+    INPUT keys[2]{};
+    for (auto& key : keys) {
+        key.type=INPUT_KEYBOARD;
+        key.ki.wVk=vk;
+    }
+    keys[1].ki.dwFlags=KEYEVENTF_KEYUP;
+    SendInput(2,keys,sizeof(INPUT));
+}
+
+void report(const char* line) {
+    DWORD written{};
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),line,DWORD(strlen(line)),&written,nullptr);
+}
+
+// Opt-in: 验证 UIAccess 构建的宠物确实显示在真实开始菜单之上。打开开始菜单，
+// 在它的中心画一块不透明色块，再读取合成后的桌面像素。没有进入 ZBID_UIACCESS
+// 或无法打开开始菜单时输出 skipped 并返回 0，避免在无交互桌面的环境里误报。
+int testStart() {
+    HDESK input=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);
+    if (!input) return 29;
+    CloseDesktop(input);
+    Desktop probe;
+    probe.smoke=probe.quiet=true;
+    probe.engine.settings.sound=probe.engine.settings.yarn=false;
+    probe.pet.create(L"Cat Cursor · Start test");
+    EnableWindow(probe.pet.hwnd,FALSE);
+    if (!probe.pet.uiBand) {
+        report("start menu overlay: skipped (overlay is in the desktop band)\n");
+        return 0;
+    }
+    sendKey(VK_LWIN);
+    HWND start{};
+    const DWORD until=GetTickCount()+2000;
+    while (!start && GetTickCount()<until) {
+        EnumWindows(findStartWindow,LPARAM(&start));
+        if (!start) Sleep(50);
+    }
+    if (!start) {
+        sendKey(VK_ESCAPE);
+        report("start menu overlay: skipped (Start menu did not open)\n");
+        return 0;
+    }
+    RECT rect{};
+    GetWindowRect(start,&rect);
+    const POINT target{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
+    std::vector<uint8_t> pixels(64*64*4);
+    for (size_t i=0;i<pixels.size();i+=4) {
+        pixels[i]=0x12; pixels[i+1]=0xE0; pixels[i+2]=0xF5; pixels[i+3]=0xFF;
+    }
+    Bitmap marker{64,64,-32,-32,std::move(pixels),1};
+    probe.pet.draw(marker,{float(target.x),float(target.y)});
+    DwmFlush();
+    Sleep(120);
+    const bool foreground=GetForegroundWindow()==start;
+    HDC screen=GetDC(nullptr);
+    HDC dc=CreateCompatibleDC(screen);
+    HBITMAP bmp=CreateCompatibleBitmap(screen,1,1);
+    auto old=SelectObject(dc,bmp);
+    const bool copied=BitBlt(dc,0,0,1,1,screen,target.x,target.y,SRCCOPY|CAPTUREBLT)!=0;
+    const COLORREF seen=GetPixel(dc,0,0);
+    SelectObject(dc,old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(nullptr,screen);
+    sendKey(VK_ESCAPE);
+    const bool passed=copied && foreground && seen==RGB(0xF5,0xE0,0x12);
+    report(passed ? "start menu overlay: visible above the Start menu\n"
+                  : "start menu overlay: covered by the Start menu\n");
+    return passed ? 0 : 24;
+}
+
 // Opt-in only: draw a virtual target over the real Explorer taskbar. Sample
 // a single opaque pixel of our own image in the composited desktop, not just
 // the HWND flags. Never move the mouse, replace a cursor or activate a window.
@@ -941,7 +1122,8 @@ int desktop(const std::vector<std::string>& args) {
         if (signal(3+view)==0) return 0;
         return launchStudio(view) ? 0 : 1;
     }
-    const bool test=arg=="--test-desktop" || arg=="--test-taskbar" || arg=="--test";
+    const bool test=arg=="--test-desktop" || arg=="--test-taskbar" || arg=="--test-start" ||
+                    arg=="--test" || arg=="--band";
     const bool smoke=arg=="--smoke" || arg=="--benchmark";
     if (!test && !args.empty() && arg!="--no-cursor" && !smoke) return 1;
     KernelHandle gate{CreateMutexW(nullptr,FALSE,test ? nullptr : sessionName().c_str())};
@@ -953,7 +1135,8 @@ int desktop(const std::vector<std::string>& args) {
     wc.lpfnWndProc=Desktop::procedure;
     wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if (!RegisterClassW(&wc)) return 1;
-    if (test) return arg=="--test-taskbar" ? testTaskbar() : testDesktop();
+    if (test) return arg=="--test-taskbar" ? testTaskbar() : arg=="--test-start" ? testStart() :
+                    arg=="--band" ? testBand() : testDesktop();
     Desktop app;
     app.smoke=smoke;
     app.benchmark=arg=="--benchmark";

@@ -1,5 +1,5 @@
 # Use a private event namespace. No pointer warping, cursor replacement, or writes to settings.
-param([switch]$Benchmark, [switch]$Taskbar, [string]$AppDirectory = (Join-Path (Split-Path $PSScriptRoot) 'dist'))
+param([switch]$Benchmark, [switch]$Taskbar, [switch]$Start, [string]$AppDirectory = (Join-Path (Split-Path $PSScriptRoot) 'dist'))
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $AppDirectory 'CatCursor.exe'
 function Invoke-CatControl([string]$Command, [int]$Expected = 0) {
@@ -14,9 +14,22 @@ $frameLog = $null
 try {
 $env:CATCURSOR_TEST_SESSION = [Guid]::NewGuid().ToString('N')
 Invoke-CatControl --test-desktop
+Invoke-CatControl --band
 if ($Taskbar) {
     Invoke-CatControl --test-taskbar
     Write-Output 'Explorer taskbar composited pixel and pointer hit test passed'
+}
+if ($Start) {
+    # 仅在 UIAccess 构建（已签名并安装到 Program Files）时真正验证覆盖开始菜单，
+    # 普通构建会输出 skipped。会短暂打开并关闭开始菜单，请先保存工作。
+    $log = [IO.Path]::GetTempFileName()
+    try {
+        $p = Start-Process -FilePath $exe -ArgumentList '--test-start' -WindowStyle Hidden -RedirectStandardOutput $log -PassThru -Wait
+        $text = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+        if ($text) { Write-Output $text.Trim() }
+        if ($p.ExitCode -eq 29) { throw 'The input desktop is inaccessible. The Start menu test needs an unlocked interactive desktop.' }
+        if ($p.ExitCode -ne 0) { throw "--test-start returned $($p.ExitCode)" }
+    } finally { Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue }
 }
 Invoke-CatControl --active 1
 $p = Start-Process -FilePath $exe -ArgumentList --smoke -WindowStyle Hidden -PassThru

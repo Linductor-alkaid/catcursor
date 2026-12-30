@@ -10,6 +10,10 @@ set(EUI_ENABLE_MARKDOWN OFF CACHE BOOL "")
 set(EUI_ENABLE_TRAY OFF CACHE BOOL "")
 set(EUI_WINDOW_BACKEND glfw CACHE STRING "")
 set(EUI_RENDER_BACKEND opengl CACHE STRING "")
+# 开启后清单带上 uiAccess="true"，配合 build.ps1 -UiAccess 的签名与
+# Program Files 安装，可把浮层建进 ZBID_UIACCESS band，盖住开始菜单等系统面板。
+# 未签名或不在安全目录运行时 Windows 不会授予 UIAccess，程序仍可正常运行并回退。
+option(CATCURSOR_UIACCESS "Request the UIAccess token for the desktop overlay" OFF)
 
 # v0.6.9. Reuse a sibling source checkout only when it matches the pinned release.
 set(eui_commit 153c4d4d7ed6d98bbaf905de41cbd3a0a118bb37)
@@ -84,10 +88,27 @@ add_executable(CatCursorStudio ${native}/studio.cpp)
 eui_neo_configure_app(CatCursorStudio)
 target_link_libraries(CatCursorStudio PRIVATE cat_engine)
 if(WIN32)
+    # 自己生成清单并作为 RT_MANIFEST 资源嵌入，避免链接器再嵌入一份默认清单。
+    file(READ "${native}/CatCursor.manifest.in" cat_manifest)
+    if(CATCURSOR_UIACCESS)
+        string(REPLACE "@UIACCESS@" "true" cat_manifest "${cat_manifest}")
+        set(cat_manifest_file "${CMAKE_CURRENT_BINARY_DIR}/CatCursor.uiaccess.manifest")
+    else()
+        string(REPLACE "@UIACCESS@" "false" cat_manifest "${cat_manifest}")
+        set(cat_manifest_file "${CMAKE_CURRENT_BINARY_DIR}/CatCursor.plain.manifest")
+    endif()
+    file(WRITE "${cat_manifest_file}" "${cat_manifest}")
     set(icon "${CMAKE_CURRENT_BINARY_DIR}/cat.rc")
     file(WRITE "${icon}" "101 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/src/cat.ico\"\n")
+    # 清单文件名随 -UiAccess 切换，保证资源脚本内容变化、rc 会重新编译并嵌入新清单。
+    set(overlay "${CMAKE_CURRENT_BINARY_DIR}/overlay.rc")
+    file(WRITE "${overlay}"
+        "101 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/src/cat.ico\"\n"
+        "1 24 \"${cat_manifest_file}\"\n")
+    # Studio 不需要 UIAccess，只带图标；清单只嵌入桌面浮层进程。
     target_sources(CatCursorStudio PRIVATE "${icon}")
-    add_executable(CatCursor WIN32 ${native}/main.cpp ${native}/windows.cpp "${icon}")
+    add_executable(CatCursor WIN32 ${native}/main.cpp ${native}/windows.cpp "${overlay}")
+    target_link_options(CatCursor PRIVATE /MANIFEST:NO)
     target_link_libraries(CatCursor PRIVATE cat_engine user32 gdi32 shell32 ole32 uuid wtsapi32 dwmapi shcore comctl32)
 else()
     find_package(PkgConfig REQUIRED)

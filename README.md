@@ -147,7 +147,7 @@ sudo apt remove catcursor
 <details>
 <summary><strong>从源码构建 Linux 版或制作 .deb</strong></summary>
 
-以下依赖参照 [Build installers 工作流](.github/workflows/installers.yml) 中的 Ubuntu 22.04 和 24.04 配置。建议使用 GCC 12、CMake 3.18 或更高版本。在仓库根目录运行以下命令。
+以下依赖参照 [Build installers 打包示例](packaging/installers.yml.example) 中的 Ubuntu 22.04 和 24.04 配置。建议使用 GCC 12、CMake 3.18 或更高版本。在仓库根目录运行以下命令。
 
 ```bash
 sudo apt update
@@ -263,7 +263,7 @@ CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 - `tests/deb.sh` 使用私有 dpkg 数据库，检查依赖、安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 
-[Build installers 工作流](.github/workflows/installers.yml) 配置了 Windows x64 离线安装器、免安装 ZIP 和 Ubuntu 22.04 / 24.04 的 `.deb` 构建与文件检查。标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。
+[Build installers 打包示例](packaging/installers.yml.example) 包含 Windows x64 离线安装器、免安装 ZIP 和 Ubuntu 22.04 / 24.04 的 `.deb` 构建与文件检查。本仓库未启用该工作流。示例中由标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。
 
 ## 原作、来源与许可
 

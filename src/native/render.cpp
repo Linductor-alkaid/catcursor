@@ -51,6 +51,7 @@ void volume(Bitmap& b,int percent,float k) {
 
 struct Renderer::Cache {
     Bitmap pet, yarn;
+    std::shared_ptr<const workshop::Pack> pack;
     unsigned pose=0, toy=0;
     // A single loop at the current size and heading. Cold frames are drawn
     // normally. Store only compressed pixels, never a screen-sized surface.
@@ -84,12 +85,14 @@ Renderer::~Renderer()=default;
 const Bitmap& Renderer::pet(const Engine& e) {
     const auto& s=e.scene;
     auto& b=cache->pet;
-    if(b.revision && cache->pose==s.revision) return b;
+    if(b.revision && cache->pose==s.revision && cache->pack==e.settings.pack) return b;
+    cache->pack=e.settings.pack;
     const int unit=std::max(1,int(std::ceil(16*s.scale)));
     clear(b,unit*12,-unit*6,-unit*9);
-    if(!cache->replay(b,s.sleepFrame)) {
+    const int sleep=e.settings.pack ? -1 : s.sleepFrame;
+    if(!cache->replay(b,sleep)) {
         e.paint(b,false);
-        cache->remember(b,s.sleepFrame);
+        cache->remember(b,sleep);
     }
     if(s.volume!=-2) volume(b,s.volume,s.scale);
     cache->pose=s.revision;

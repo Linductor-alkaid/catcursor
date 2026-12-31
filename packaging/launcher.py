@@ -171,7 +171,7 @@ def gnome(bus, theme):
 
 def main(args):
     if args == ['--help']:
-        print('catcursor [--play|--sheet|--bones|--toggle|--recall|--active|--exit|--theme|--restore]')
+        print('catcursor [--play|--sheet|--bones|--workshop|--toggle|--recall|--active|--exit|--theme|--restore]')
         return 0
     if args and args not in (['--theme'], ['--restore'], ['--exit']):
         run(*args)

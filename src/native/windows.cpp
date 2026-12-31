@@ -32,7 +32,7 @@ using namespace std::chrono_literals;
 constexpr wchar_t windowClass[] = L"CatCursorXi.Native";
 constexpr UINT trayEvent = WM_APP + 1;
 constexpr UINT volumeEvent = WM_APP + 2;
-constexpr const wchar_t* views[] = {L"--play", L"--sheet", L"--bones"};
+constexpr const wchar_t* views[] = {L"--play", L"--sheet", L"--bones", L"--workshop"};
 constexpr const char* commands[] = {"exit", "toggle", "recall", "show", "sheet", "bones", "active"};
 
 // Windows 8 起桌面 z 序按 band（ZBID_*）分层，band 之间不能交错：开始菜单、搜索、
@@ -615,7 +615,7 @@ struct Desktop {
         }
         else if (id==Toggle) paused=!paused;
         else if (id==Support) ShellExecuteW(nullptr,L"open",wide(website).c_str(),nullptr,nullptr,SW_SHOWNORMAL);
-        else if (id>=View && id<View+3) {
+        else if (id>=View && id<View+4) {
             if (!launchStudio(id-View))
                 MessageBoxW(host,L"无法启动 CatCursorStudio.exe，请检查安装文件。",L"Cat Cursor",MB_ICONWARNING);
         } else {
@@ -628,7 +628,7 @@ struct Desktop {
             }
             else if (id==Sound) s.sound=!s.sound;
             else if (id==Yarn) { s.yarn=!s.yarn; if (s.yarn) recall(false); }
-            else if (id>=Coat && id<Coat+int(std::size(names))) s.coat=id-Coat;
+            else if (id>=Coat && id<Coat+int(std::size(names))) { s.coat=id-Coat; s.pack.reset(); }
             else if (id>=Scale && id<Scale+int(std::size(sizes))) s.scale=sizes[id-Scale];
             else if (id>=Cursor && id<Cursor+3) s.cursor=id-Cursor;
             else if (id>=Action && id<Action+int(std::size(labels))) {
@@ -1127,6 +1127,7 @@ int desktop(const std::vector<std::string>& args) {
     if (arg=="--toggle") return signal(1);
     if (arg=="--recall") return signal(2);
     if (arg=="--active") return signal(6);
+    if (arg=="--workshop") return launchStudio(3) ? 0 : 1;
     if (arg=="--play" || arg=="--sheet" || arg=="--bones") {
         int view=arg=="--play" ? 0 : arg=="--sheet" ? 1 : 2;
         if (signal(3+view)==0) return 0;

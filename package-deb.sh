@@ -49,7 +49,7 @@ Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$usr" | cut -f1)
 Depends: $deps, libegl1, libgl1, libwayland-egl1, libwayland-cursor0, libxkbcommon0, python3-gi, gir1.2-gtk-3.0, adwaita-icon-theme (>= 46) | adwaita-icon-theme-full | dmz-cursor-theme
-Recommends: libasound2t64 | libasound2, libpulse0
+Recommends: libasound2t64 | libasound2, libpulse0, zenity | kdialog
 Description: Unofficial Cat Cursor desktop adaptation for private study
  Native desktop companion, EUI-NEO studio, GNOME extension and cursor theme.
  Personal non-commercial learning only. Please support Bitan Paul's original

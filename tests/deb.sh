@@ -43,6 +43,13 @@ for program in catcursor CatCursorStudio; do
     ldd "$native/$program" | grep -Fq "libcatcursor_engine.so => $native/libcatcursor_engine.so "
 done
 test -s "$native/assets/cat.png"
+test -s "$native/assets/workshop/ember/manifest.json"
+test -s "$native/assets/workshop/ember/model.glb"
+test -s "$native/assets/workshop/mint/manifest.json"
+test -s "$native/assets/workshop/sprout/manifest.json"
+test -s "$native/assets/workshop/sprout/pet.png"
+test -s "$native/docs/workshop.md"
+test -s "$native/docs/workshop.schema.json"
 test -s "$native/assets/audio/meow1.mp3"
 test -s "$native/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"
 test -s "$native/assets/Font Awesome 7 Free-Solid-900.otf"

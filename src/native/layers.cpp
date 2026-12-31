@@ -1,6 +1,7 @@
 // Coat dimensions, palettes and paint order adapted from the Cat Cursor rig.
 #include "paint.h"
 #include "engine.h"
+#include "workshop.h"
 #include <iterator>
 #include <stdexcept>
 
@@ -52,10 +53,32 @@ constexpr Coat palette[]={
 static_assert(std::size(palette)==std::size(coats));
 } // namespace
 
-void Geometry::paint(plutovg_canvas* canvas,int coat,const View& view) {
+void Geometry::paint(plutovg_canvas* canvas,int coat,const View& view,const workshop::RigStyle* custom) {
     if(coat<0 || size_t(coat)>=std::size(palette)) throw std::invalid_argument("Invalid coat");
-    const auto& style=palette[coat];
+    auto style=palette[coat];
     anatomy=style.anatomy;
+    if(custom) {
+        if(custom->fur>=0) style.fur=custom->fur;
+        if(custom->rim>=0) style.rim=custom->rim;
+        if(custom->accent>=0) {
+            if(coat<2) style.stripe=custom->accent;
+            else style.light=custom->accent;
+        }
+        if(custom->eyes>=0) style.face[EyeColor]=custom->eyes;
+        // Modify the local anatomy before solving contacts and projecting
+        // markings, so the debugger, silhouette and shadows agree.
+        auto scale=[](Range& r,double factor) { r.a*=factor; r.b*=factor; };
+        anatomy.head*=custom->head;
+        scale(anatomy.pelvis,custom->body);
+        scale(anatomy.mid,custom->body);
+        scale(anatomy.chest,custom->body);
+        anatomy.paw*=custom->paws;
+        anatomy.foot.x*=custom->paws;
+        anatomy.foot.y*=custom->paws;
+        anatomy.foot.z*=custom->paws;
+        anatomy.tailLength*=custom->tailLength;
+        scale(anatomy.tailRadius,custom->tailWidth);
+    }
     solve(style.pet,style.dog);
     if(alphabet==Unset) {
         if(style.dog!=Dog::Other) alphabet=Canine;

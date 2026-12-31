@@ -12,12 +12,16 @@ inline constexpr const char* names[] = {"黑猫","橘色虎斑猫","棕色小狗
 inline constexpr const char* labels[] = {"走动","左爪","右爪","双爪","拖毛线球","加载","翻滚","叫一声","轻摇 · 打呼噜","猛摇 · 转晕","趴下休息"};
 inline constexpr const char* website = "https://cat-cursor-xi.vercel.app/";
 
+namespace workshop { struct Pack; struct RigStyle; }
 struct Settings {
     int coat = 0;
     bool sound = true, yarn = true;
     int scale = 100, cursor = 1;
+    std::shared_ptr<const workshop::Pack> pack;
+    const workshop::RigStyle* rigStyle() const;
+    int baseCoat() const;
     void load();
-    void save() const;
+    bool save() const;
 };
 struct Point { float x=0, y=0; };
 struct Area { float left, top, right, bottom; };
@@ -48,6 +52,7 @@ public:
     void button(Point p, int button, bool down, bool ctrl=false); // 0 left,1 middle,2 right
     void hold(bool grab);
     ClipInfo clipInfo(int clip) const;
+    ClipInfo clipInfo(int clip,bool bones) const;
     void sample(Bitmap& bitmap,int clip,int direction,int frame,bool bones,int side);
     void wheel(float delta);
     void volume(int percent);

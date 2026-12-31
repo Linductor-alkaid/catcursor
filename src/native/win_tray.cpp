@@ -105,7 +105,7 @@ Menu::Menu(const Settings& s,bool paused,bool hotkey,bool dark,float scale,int w
     root.rows={
         {L"Cat Cursor",0,Icon::Brand,L"",false,s.coat},
         {L"",0,Icon::Rule},
-        {L"切换角色",Coat,Icon::Pet,wide(names[s.coat])},
+        {L"切换角色",Coat,Icon::Pet,s.pack?L"工坊作品":wide(names[s.coat])},
         {L"宠物大小",Scale,Icon::Size,std::to_wstring(s.scale)+L"%"},
         {L"指针样式",Cursor,Icon::Pointer,styles[s.cursor]},
         {L"",0,Icon::Rule},
@@ -132,7 +132,7 @@ void Menu::populate(int id,const Settings& s) {
     switch(id) {
     case Coat:
         for(int i=0;i<int(std::size(names));++i)
-            child.rows.push_back({wide(names[i]),Coat+i,Icon::None,L"",s.coat==i,i});
+            child.rows.push_back({wide(names[i]),Coat+i,Icon::None,L"",!s.pack && s.coat==i,i});
         break;
     case Scale:
         for(int i=0;i<int(std::size(sizes));++i)
@@ -146,7 +146,7 @@ void Menu::populate(int id,const Settings& s) {
         break;
     case View:
         child.rows={{L"离线试玩",View},{L"动作图鉴",View+1},{L"方形视图与骨骼",View+2},
-                    {L"支持原版 · 打开官网",Support}};
+                    {L"创意工坊",View+3},{L"支持原版 · 打开官网",Support}};
         break;
     }
     const float previous=child.zoom;

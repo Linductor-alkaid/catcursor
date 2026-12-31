@@ -121,6 +121,11 @@ status() {
         code=0
         "$app" --active || code=$?
         if [ "$code" = "$1" ]; then return; fi
+        # Software rendering can delay the first Studio frame. Mutter may
+        # then place it behind the GTK target, leaving its left edge visible.
+        if [ "${2:-}" = focus-studio ] && [ "$code" = 0 ]; then
+            xdotool mousemove 44 300 click 1
+        fi
         sleep .2
     done
     echo "Expected status $1, got $code; see $log" >&2
@@ -231,11 +236,7 @@ sleep .8
 shot resume
 test "$(grep -c '^focused$' "$HOME/events")" = 2
 "$app" --play
-# Mutter may present a new window behind the focused app. Select the visible
-# left edge of the viewer, not the overlay or the underlying GTK test window.
-sleep 1.5
-xdotool mousemove 44 300 click 1
-status 2
+status 2 focus-studio
 xdotool key alt+F4
 status 0
 xdotool mousemove 235 220

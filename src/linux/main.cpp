@@ -1,5 +1,5 @@
 #include "desktop.h"
-#include "engine.h"
+#include <functional>
 #include <cmath>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -11,7 +11,8 @@
 #include <algorithm>
 #include <filesystem>
 
-#include <sstream>
+using std::string;
+using std::to_string;
 
 namespace fs = std::filesystem;
 namespace {
@@ -22,18 +23,18 @@ GtkApplication *app;
 GtkWidget *layer;
 AppIndicator *tray;
 guint trayWatch;
-cat::Engine engine;
+desktop::Input input;
+auto &engine = input.engine;
 cat::Renderer renderer;
 auto& prefs=engine.settings;
 auto& scene=engine.scene;
-bool paused, active, shown, testing, aim, placed, needsUpdate=true, initialized;
+bool paused, active, shown, testing;
 int failure;
 GSubprocess* preview;
 int studioFd=-1;
 guint studioWatch;
 bool studioActive;
 gint64 nextFrame, previousTime;
-std::vector<int> shape;
 
 void fail(const string &reason) {
     g_printerr("Cat Cursor: %s\n", reason.c_str());
@@ -43,45 +44,10 @@ void fail(const string &reason) {
 void updateMenu();
 void save() {
     if (!testing) prefs.save();
-    needsUpdate=true;
+    input.dirty=true;
 }
 bool contains(const std::vector<string> &values, const string &s) {
     return std::find(values.begin(),values.end(),s)!=values.end();
-}
-
-// The X11 and Shell adapters provide physical coordinates in the same space
-// as the shared native engine. Only GTK damage rectangles are logical pixels.
-void input(const string& cmd) {
-    std::istringstream fields(cmd);
-    string op;
-    fields>>op;
-    int a,b,button,buttons,ctrl;
-    needsUpdate=true;
-    if(op=="areas") {
-        std::vector<cat::Area> regions;
-        cat::Area area;
-        while(fields>>area.left>>area.top>>area.right>>area.bottom)
-            regions.push_back(area);
-        engine.bounds(std::move(regions),gtk_widget_get_scale_factor(layer));
-    } else if(op=="yarn") {
-        string reset;
-        if((fields>>a>>reset>>b>>button>>ctrl) && reset=="reset") {
-            // desktop::place cleared the actual input region, even on a repeat recall.
-            shape.clear();
-            engine.recall({float(b),float(button)},ctrl);
-            placed=true;
-        }
-    } else if(op=="cancel") {
-        if(scene.dragging) engine.button(scene.pointer,0,false);
-    } else if((op=="move" || op=="down" || op=="up") && fields>>a>>b>>button>>buttons>>ctrl) {
-        cat::Point p{float(a),float(b)};
-        if(!initialized) { engine.reset(p); initialized=true; }
-        if(op=="move") engine.move(p);
-        else engine.button(p,button,op=="down",ctrl);
-    } else if(op=="wheel" && fields>>a>>b) engine.wheel(float(b?b:a));
-    else if(op=="volume" && fields>>a) engine.volume(a);
-    else if(op=="busy" && fields>>a) engine.busy(a);
-    else if(op=="aim" && fields>>a) aim=a;
 }
 
 struct LayerImage {
@@ -139,31 +105,26 @@ gboolean paint(GtkWidget* widget,cairo_t* cr,gpointer) {
 }
 void render() {
     auto now=g_get_monotonic_time();
-    if (!needsUpdate && now<nextFrame) return;
-    needsUpdate=false;
+    if (!scene.revision || (!input.dirty && now<nextFrame)) return;
+    input.dirty=false;
     engine.tick(previousTime ? float(now-previousTime)/1000000 : .016f);
     previousTime=now;
     nextFrame=now+1000*engine.delay();
     try {
-        petImage.update(initialized ? &renderer.pet(engine):nullptr,scene.pet);
-        yarnImage.update(placed && prefs.yarn ? &renderer.yarn(engine):nullptr,scene.ball);
+        petImage.update(&renderer.pet(engine),scene.pet);
+        yarnImage.update(input.placed && prefs.yarn ? &renderer.yarn(engine):nullptr,scene.ball);
     } catch(const std::exception& ex) { fail(ex.what()); return; }
     auto mark=[](cat::Point p) {
         int k=gtk_widget_get_scale_factor(layer);
         gtk_widget_queue_draw_area(layer,int(p.x)/k-6,int(p.y)/k-6,13,13);
     };
-    if(showDot!=aim || (aim && (dot.x!=scene.pointer.x || dot.y!=scene.pointer.y))) {
+    if(showDot!=input.aim || (input.aim && (dot.x!=scene.pointer.x || dot.y!=scene.pointer.y))) {
         if(showDot) mark(dot);
         dot=scene.pointer;
-        if(aim) mark(dot);
-        showDot=aim;
+        if(input.aim) mark(dot);
+        showDot=input.aim;
     }
-    std::vector<int> hit;
-    if(placed && prefs.yarn) {
-        hit={int(scene.ball.x),int(scene.ball.y),int(scene.radius)};
-        for(auto p:scene.tail) { hit.push_back(int(p.x)); hit.push_back(int(p.y)); }
-    }
-    if(hit!=shape) { desktop::shape(hit); shape=std::move(hit); }
+    desktop::updateShape();
 }
 void refresh() {
     if(!layer || testing) return;
@@ -174,8 +135,7 @@ void refresh() {
         if(show) {
             previousTime=0;
             desktop::resize();
-            needsUpdate=true;
-            shape.clear();
+            input.dirty=true;
         }
     }
     active=shown;
@@ -201,7 +161,7 @@ void syncPreview() {
     bool enabled=prefs.yarn;
     prefs.load();
     if(!enabled && prefs.yarn && layer) desktop::place(false);
-    needsUpdate=true;
+    input.dirty=true;
     updateMenu();
 }
 void closeChannel() {
@@ -211,8 +171,8 @@ void closeChannel() {
     studioFd=-1;
     studioActive=false;
 }
-void openView(const string& hash) {
-    char page=hash=="#sheet"?'1':hash=="#x-mechanism"?'2':'0';
+void openView(const string& arg) {
+    char page=arg=="--sheet"?'1':arg=="--bones"?'2':'0';
     if(preview) {
         if(studioFd>=0) send(studioFd,&page,1,MSG_NOSIGNAL);
         return;
@@ -226,7 +186,7 @@ void openView(const string& hash) {
     g_subprocess_launcher_take_fd(launcher,pair[1],3);
     g_autoptr(GError) error=nullptr;
     preview=g_subprocess_launcher_spawn(launcher,&error,(root/"CatCursorStudio").c_str(),
-        page=='1'?"--sheet":page=='2'?"--bones":"--play",nullptr);
+        arg.empty() ? "--play" : arg.c_str(),nullptr);
     if(!preview) {
         close(pair[0]);
         if(!layer) fail(error->message);
@@ -294,7 +254,7 @@ GtkWidget *group(GtkWidget *menu, const char *label) {
 }
 void makeTray() {
     auto *menu = gtk_menu_new();
-    auto *play = entry(menu, "Cat Cursor · 试玩", [] { openView("#play"); });
+    auto *play = entry(menu, "Cat Cursor · 试玩", [] { openView("--play"); });
     auto *pets = group(menu, "切换角色");
     for(int i=0;i<7;++i)
         entry(pets,cat::names[i],[i]{ prefs.coat=i; save(); },[i]{ return prefs.coat==i; });
@@ -322,10 +282,10 @@ void makeTray() {
                 save();
             }
             engine.action(i);
-            needsUpdate=true;
+            input.dirty=true;
         });
-    entry(menu, "动作图鉴", [] { openView("#sheet"); });
-    entry(menu, "方形视图与骨骼", [] { openView("#x-mechanism"); });
+    entry(menu, "动作图鉴", [] { openView("--sheet"); });
+    entry(menu, "方形视图与骨骼", [] { openView("--bones"); });
     entry(menu, "支持原版 · 打开官网", [] {
         gtk_show_uri_on_window(nullptr, "https://cat-cursor-xi.vercel.app/", GDK_CURRENT_TIME, nullptr);
     });
@@ -375,7 +335,6 @@ void start() {
     }
     if(testing) {
         prefs.sound=false;
-        initialized=true;
         engine.reset({240,240});
         desktop::place(false);
         gtk_widget_show(layer);
@@ -399,8 +358,10 @@ void start() {
     } else {
         makeTray();
     }
-    desktop::watchVolume([](const string &cmd) {
-        if (active) input(cmd);
+    desktop::watchVolume([](int level) {
+        if (!active) return;
+        engine.volume(level);
+        input.dirty = true;
     });
     g_timeout_add(
         16,
@@ -458,7 +419,7 @@ int command(GApplication *application, GApplicationCommandLine *line, gpointer) 
                                                       "or composited X11. Opening Playground instead.\n");
         }
     }
-    openView(arg == "--sheet" ? "#sheet" : arg == "--bones" ? "#x-mechanism" : "#play");
+    openView(arg);
     return 0;
 }
 gboolean quit(gpointer) {

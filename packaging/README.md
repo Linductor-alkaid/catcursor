@@ -7,7 +7,7 @@
 动作、图标、音效和字体随包提供。日常跟随、试玩、图鉴和骨骼视图均可离线使用。点击支持原作会打开外部网站。Studio 需要显卡驱动支持 OpenGL 3.3。
 
 - Windows 10 / 11 x64 请运行 CatCursor.exe。免安装版先完整解压，保留 CatCursorStudio.exe 和整个 assets 文件夹。只有安装器和卸载器需要 .NET Framework，建议 4.8。
-- Linux 请先安装发行版所需的系统依赖。X11 需要桌面合成。GNOME Wayland 的桌面跟随需要启用配套扩展。以普通用户运行 catcursor，使用光标主题时请在卸载前运行 catcursor --restore。
+- Linux 请先安装发行版所需的系统依赖。手动部署时，请将 `catcursor`、`CatCursorStudio`、`libcatcursor_engine.so` 和 `assets/` 保留在同一目录。X11 需要桌面合成。GNOME Wayland 的桌面跟随需要启用配套扩展。以普通用户运行 catcursor，使用光标主题时请在卸载前运行 catcursor --restore。
 
 ## 操作
 

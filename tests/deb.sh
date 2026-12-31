@@ -30,7 +30,16 @@ test -s "$usr/share/icons/CatCursor/cursors/left_ptr"
 test -s "$usr/share/doc/catcursor/EUI-NEO-LICENSE.txt"
 native="$usr/lib/catcursor"
 test -x "$native/CatCursorStudio"
-test ! -d "$native/web"
+test -s "$native/libcatcursor_engine.so"
+test ! -e "$native/web"
+if dpkg-deb -f "$deb" Depends | grep -Eiq 'webkit|javascriptcore'; then
+    echo 'Unexpected browser dependency' >&2
+    exit 1
+fi
+for program in catcursor CatCursorStudio; do
+    # The private library must resolve from this unpacked package, not a build tree.
+    ldd "$native/$program" | grep -Fq "libcatcursor_engine.so => $native/libcatcursor_engine.so "
+done
 test -s "$native/assets/cat.png"
 test -s "$native/assets/audio/meow1.mp3"
 test -s "$native/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"

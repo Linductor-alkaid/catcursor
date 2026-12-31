@@ -8,9 +8,9 @@
 namespace desktop {
 static pa_glib_mainloop *loop;
 static pa_context *context;
-static string sink;
+static std::string sink;
 static int last = -2;
-static Send notify;
+static void (*notify)(int);
 static guint retry;
 
 static void release(pa_operation *op) {
@@ -23,7 +23,7 @@ static void readLevel(pa_context *, const pa_sink_info *info, int, void *) {
         info->mute
             ? -1
             : std::min(100u, (pa_cvolume_avg(&info->volume) * 100u + PA_VOLUME_NORM / 2) / PA_VOLUME_NORM);
-    if (last != -2 && last != level) notify("volume " + to_string(level) + (level > last ? " 1" : " 0"));
+    if (last != -2 && last != level) notify(level);
     last = level;
 }
 
@@ -69,8 +69,8 @@ static gboolean connectAudio(gpointer) {
     return G_SOURCE_REMOVE;
 }
 
-void watchVolume(Send send) {
-    notify = send;
+void watchVolume(void (*callback)(int)) {
+    notify = callback;
     loop = pa_glib_mainloop_new(nullptr);
     connectAudio(nullptr);
 }

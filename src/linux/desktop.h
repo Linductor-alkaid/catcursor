@@ -1,20 +1,20 @@
 #pragma once
-#include <functional>
-#include <string>
-#include <vector>
+#include "engine.h"
 #include <gtk/gtk.h>
 
-using std::string;
-using std::to_string;
-using Send = std::function<void(const string &)>;
-
 namespace desktop {
-bool start(GtkWidget *window, Send send, void (*toggle)());
+// GTK dispatches the desktop adapters and the renderer on the same thread.
+struct Input {
+    cat::Engine engine;
+    bool dirty = true, placed = false, aim = false;
+};
+
+bool start(GtkWidget *window, Input &input, void (*toggle)());
 void stop();
 void tick(bool active, int mode);
-void shape(const std::vector<int> &ball);
+void updateShape();
 void resize();
 void place(bool flash);
-void watchVolume(Send send);
+void watchVolume(void (*notify)(int));
 void stopVolume();
 } // namespace desktop

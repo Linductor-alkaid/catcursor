@@ -15,18 +15,10 @@ app=$usr/lib/catcursor
 ext=$usr/share/gnome-shell/extensions/catcursor@local
 doc=$usr/share/doc/catcursor
 id=io.github.catcursor.Desktop
-mkdir -p "$root/DEBIAN" "$app/assets/audio" "$ext" "$doc"
+mkdir -p "$root/DEBIAN" "$ext" "$doc"
 install -Dm755 packaging/launcher.py "$usr/bin/catcursor"
-install -m755 dist/catcursor dist/CatCursorStudio "$app/"
-strip --strip-unneeded "$app/catcursor" "$app/CatCursorStudio"
-# Whitelist assets: stale files in a developer's dist/ must not ship.
-install -m644 dist/assets/cat.png "dist/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf" \
-    "dist/assets/Font Awesome 7 Free-Solid-900.otf" "$app/assets/"
-install -m644 dist/assets/audio/*.mp3 "$app/assets/audio/"
-for coat in black orange dog pug dachshund hamster rabbit; do
-    mkdir -p "$app/assets/$coat"
-    install -m644 "dist/assets/$coat/badge.png" "dist/assets/$coat/actions.png" "$app/assets/$coat/"
-done
+sh packaging/stage-linux.sh "$app"
+strip --strip-unneeded "$app/catcursor" "$app/CatCursorStudio" "$app/libcatcursor_engine.so"
 install -m644 gnome/metadata.json gnome/extension.js "$ext/"
 ln -s ../../../../lib/catcursor "$ext/app"
 desktop-file-validate "packaging/$id.desktop"
@@ -44,8 +36,9 @@ Maintainer: Cat Cursor Local Build <catcursor@localhost.invalid>
 Package: catcursor
 Architecture: any
 EOF
-deps=$(cd "$tmp" && dpkg-shlibdeps -O debian/catcursor/usr/lib/catcursor/catcursor \
-    debian/catcursor/usr/lib/catcursor/CatCursorStudio)
+deps=$(cd "$tmp" && dpkg-shlibdeps -O -ldebian/catcursor/usr/lib/catcursor \
+    debian/catcursor/usr/lib/catcursor/catcursor debian/catcursor/usr/lib/catcursor/CatCursorStudio \
+    debian/catcursor/usr/lib/catcursor/libcatcursor_engine.so)
 case "$deps" in shlibs:Depends=?*) deps=${deps#shlibs:Depends=} ;; *) exit 1 ;; esac
 cat >"$root/DEBIAN/control" <<EOF
 Package: catcursor

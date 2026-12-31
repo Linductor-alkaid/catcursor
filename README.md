@@ -39,7 +39,7 @@
 | 旧版 GNOME、禁用扩展的 GNOME、KDE Plasma · Wayland | [眨眼小猫光标](#theme)或窗口试玩 |
 | 其他 Wayland 桌面 | 窗口试玩，支持 Xcursor 的桌面可尝试手动选择主题 |
 
-只看试玩、图鉴或骨骼无需 GNOME 扩展。**0.4.2 的 Linux 代码目前只进行了源码语法检查。** X11、GNOME Wayland 实际运行和安装包回归仍待验证。
+只看试玩、图鉴或骨骼无需 GNOME 扩展。0.4.2 已在 Ubuntu 24.04 amd64 上通过 X11（Xvfb）、GNOME Shell 46（嵌套 Wayland）和 `.deb` 隔离安装、卸载测试。其他发行版和 GNOME 版本尚未验证。
 
 <a id="windows"></a>
 ## Windows 安装
@@ -163,9 +163,11 @@ export CC=gcc-12 CXX=g++-12
 ls -lh dist/*.deb
 ```
 
-`package-deb.sh` 会运行 `./build.sh`，为桌面程序和 Studio 计算动态库依赖，再打包启动器、光标主题与 GNOME 扩展。请在目标发行版上分别构建，避免混用不同系统的二进制文件。
+`package-deb.sh` 会运行 `./build.sh`，为桌面程序、Studio 和共享引擎计算动态库依赖，再打包启动器、光标主题与 GNOME 扩展。请在目标发行版上分别构建，避免混用不同系统的二进制文件。
 
-**不安装系统包**　仅运行 `./build.sh`，X11 下直接启动 `./dist/catcursor`。如需在 GNOME 46–50 Wayland 上试用，运行 `./gnome/install.sh` 安装到当前用户目录，注销并重新登录，执行 `gnome-extensions enable catcursor@local` 和 `./dist/catcursor`。更新后请重新安装用户扩展并重新登录。未启用扩展时，独立程序只打开试玩窗口。`--theme` 和 `--restore` 仅由 `.deb` 启动器提供。
+**不安装系统包**　仅运行 `./build.sh`，X11 下直接启动 `./dist/catcursor`。移动构建产物时，请将 `catcursor`、`CatCursorStudio`、`libcatcursor_engine.so` 和 `assets/` 保留在同一目录。
+
+如需在 GNOME 46–50 Wayland 上试用，运行 `./gnome/install.sh` 安装到当前用户目录，注销并重新登录，执行 `gnome-extensions enable catcursor@local` 和 `./dist/catcursor`。更新后请重新安装用户扩展并重新登录。未启用扩展时，独立程序只打开试玩窗口。`--theme` 和 `--restore` 仅由 `.deb` 启动器提供。
 
 </details>
 
@@ -227,9 +229,9 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。QuickJS-NG 和 PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_QUICKJS` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
 
-[rig.js](src/native/rig.js) 保留原作的姿态、骨骼、动作和控制器，[scene.js](src/native/scene.js) 处理输入、毛线球物理、抓取和音效事件。CMake 直接把这两个本地脚本编入程序。静态链接的 QuickJS-NG 0.19.0 执行动作逻辑，不加载网页、文件系统或网络模块。C++ 计算轮廓、遮挡和阴影。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
+[rig.js](src/native/rig.js) 保留原作的姿态、骨骼、动作和控制器，[scene.js](src/native/scene.js) 处理输入、毛线球物理、抓取和音效事件。CMake 将这两个脚本嵌入原生引擎。静态链接的 QuickJS-NG 0.19.0 执行动作逻辑并发出绘图指令，不加载网页、文件系统或网络模块。Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
-共享动画引擎、Windows 宿主和 Studio 在 [src/native/](src/native/)，Linux 宿主在 [src/linux/](src/linux/)，GNOME Shell 扩展在 [gnome/](gnome/)。
+共享动画引擎、Windows 宿主和 Studio 在 [src/native/](src/native/)，Linux 宿主在 [src/linux/](src/linux/)，GNOME Shell 扩展在 [gnome/](gnome/)。Linux 桌面程序与 Studio 共用私有库 `libcatcursor_engine.so`，日常跟随不启动 Studio。Linux 宿主接收 X11 事件或通过私有管道接收 GNOME 扩展的事件，随后直接调用 C++ 引擎。
 
 ### Windows
 
@@ -248,7 +250,7 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 在目标系统完成构建后，用普通用户运行。脚本使用临时配置、隔离显示器和私有 D-Bus。下列包名按 Ubuntu 24.04 amd64 举例。
 
 ```bash
-sudo apt install xvfb xauth xcompmgr xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
+sudo apt install xvfb xauth xcompmgr xdotool procps dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
 ./tests/linux.sh
 ./tests/deb.sh dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb
 
@@ -259,8 +261,9 @@ CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
-- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令。
-- `tests/deb.sh` 使用私有 dpkg 数据库，检查依赖、安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
+- CTest 的 `native_only` 检查桌面程序和 Studio：Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
+- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，并确认跟随模式未启动 Studio 或加载 WebKit。
+- `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、是否引入浏览器依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 
 [Build installers 打包示例](packaging/installers.yml.example) 包含 Windows x64 离线安装器、免安装 ZIP 和 Ubuntu 22.04 / 24.04 的 `.deb` 构建与文件检查。本仓库未启用该工作流。示例中由标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。

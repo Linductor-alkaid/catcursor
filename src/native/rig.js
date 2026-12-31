@@ -2,8 +2,11 @@
 // Pose, rig, species, clips and controller adapted from the v0.3.7 archive.
 // The native canvas provides projection, shadow, field and contour operations.
 // This code runs in its own QuickJS context. See README.md for provenance.
-(() => {
+// The engine supplies one PlutoVG binding for geometry and drawing. Keep all
+// rig state private to this scene instead of publishing globals.
+function createRig(__rig) {
   "use strict";
+  const modules = {};
   ((function (UA) {
     const Kq = Math.PI / 180,
       aV = () => ({
@@ -44,7 +47,7 @@
         return $A;
       };
     UA.CatPose = { rest: aV, make: z, merge: VA, lerp: aq, wrap: rA, DEG: Kq };
-  })(globalThis),
+  })(modules),
     (function (UA) {
       "use strict";
       const Kq = { elev: 22, head: 0.8, headPull: 0.85 },
@@ -1619,56 +1622,50 @@
           J([Q.head, Q.earR.base, Q.earR.tip], "#5fd38d"),
           J([Q.pelvis, Q.spine, Q.chest, Q.neck, Q.head], "#EAB73C"));
       }
-      function YV(o, Q, y) {
-        const F = y || {},
-          J = F.scale || 1;
-        (eq(F.coat), Eq.pose && (Q = Eq.pose(Q, nq)));
-        let G = J;
-        if (o.getTransform) {
-          const a = o.getTransform();
-          G *= JA(a.a, a.b) || 1;
+      function drawPose(Q, { x, y, scale, view, debug }, dpi) {
+        const o = __rig;
+        eq();
+        if (Eq.pose) Q = Eq.pose(Q, nq);
+        const physicalScale = scale * dpi,
+          hi = physicalScale > 3,
+          step = hi ? 1 : 2,
+          pose = cA(Q);
+        YA(pose, Q, false);
+        o.save();
+        o.translate(x, y);
+        o.scale(scale, scale);
+        oq(o, Q, hi);
+        VV(o, Q, { layer: "back" }, pose);
+        if (hi) YA(pose, Q, true);
+        vq(step);
+        Aq(physicalScale, step, pose, Q);
+        o.fillStyle = Gq.sticker;
+        o.contour(fA.outline, 6);
+        o.fill();
+        o.fillStyle = gq.fur;
+        o.contour(0, 1);
+        o.fill();
+        if (Eq.paint) {
+          o.save();
+          o.clip();
+          Eq.paint(o, pose, Q, nq, { hi, coat: gq });
+          o.restore();
+          if (gq.stripe) o.contour(0, 1);
         }
-        const X = G > 3,
-          A = X ? 1 : 2,
-          e = cA(Q);
-        return (
-          YA(e, Q, !1),
-          o.save(),
-          o.translate(F.x || 0, F.y || 0),
-          o.scale(J, J),
-          F.shadow !== !1 && oq(o, Q, X),
-          F.fx !== !1 && VV(o, Q, { layer: "back" }, e),
-          X && YA(e, Q, !0),
-          vq(A),
-          Aq(G, A, e, Q),
-          F.outline !== !1 && ((o.fillStyle = Gq.sticker), __rig.contour(fA.outline, 6), o.fill()),
-          (o.fillStyle = gq.fur),
-          __rig.contour(0, 1),
-          o.fill(),
-          Eq.paint &&
-            (o.save(), o.clip(), Eq.paint(o, e, Q, nq, { hi: X, coat: gq }), o.restore(), gq.stripe && __rig.contour(0, 1)),
-          gq.stripe && (o.save(), o.clip(), nV(o, e, Q, X), o.restore()),
-          mV(o, e, Q, G / 1, X),
-          F.rim !== !1 && dq(o, G, e),
-          F.fx !== !1 &&
-            VV(
-              o,
-              Q,
-              {
-                layer: "front",
-                view: F.view && [
-                  (F.view[0] - (F.x || 0)) / J,
-                  (F.view[1] - (F.y || 0)) / J,
-                  (F.view[2] - (F.x || 0)) / J,
-                  (F.view[3] - (F.y || 0)) / J,
-                ],
-              },
-              e,
-            ),
-          F.debug && xV(o, e, J),
-          o.restore(),
-          e
-        );
+        if (gq.stripe) {
+          o.save();
+          o.clip();
+          nV(o, pose, Q, hi);
+          o.restore();
+        }
+        mV(o, pose, Q, physicalScale, hi);
+        dq(o, physicalScale, pose);
+        VV(o, Q, {
+          layer: "front",
+          view: [(view[0] - x) / scale, (view[1] - y) / scale, (view[2] - x) / scale, (view[3] - y) / scale],
+        }, pose);
+        if (debug) xV(o, pose, scale);
+        o.restore();
       }
       const nq = {
           V: tA,
@@ -1735,13 +1732,7 @@
           },
         },
         Hq = {
-          solve: (
-            (o) =>
-            (Q, ...y) => (eq(), o(Eq.pose ? Eq.pose(Q, nq) : Q, ...y))
-          )(cA),
-          draw: YV,
-          drawFx: VV,
-          project: Tq,
+          drawPose,
           addAnimal: iq,
           ANIMALS: DV,
           get animal() {
@@ -1761,7 +1752,7 @@
           },
         };
       UA.CatRig = Hq;
-    })(globalThis),
+    })(modules),
     (function (UA) {
       const Kq = UA.CatPose,
         { make: aV, DEG: B } = Kq,
@@ -2716,7 +2707,7 @@
         names: Object.keys(s),
         strideLength: { walk: gq.stride, run: iq.stride },
       };
-    })(globalThis),
+    })(modules),
     (function (UA) {
       "use strict";
       const aV = UA.CatRig,
@@ -4030,7 +4021,7 @@
             }
           },
         }));
-    })(globalThis),
+    })(modules),
     (function (UA) {
       "use strict";
       const aV = UA.CatRig,
@@ -4803,7 +4794,7 @@
         roll: eV,
         spinFall: MV,
       };
-    })(globalThis),
+    })(modules),
     (function (UA) {
       "use strict";
       const aV = UA.CatRig,
@@ -5698,7 +5689,7 @@
       }),
         (Uq.stretch = (n) => B.stretchAt(n, 0)),
         (B.own.rabbit = Uq));
-    })(globalThis),
+    })(modules),
     (function (UA) {
       "use strict";
       const aV = UA.CatPose,
@@ -7092,5 +7083,6 @@
       }
       const cA = { create: uV, Shake: Wq, TUNE: wA };
       UA.CatController = cA;
-    })(globalThis));
-})();
+    })(modules));
+  return modules;
+}

@@ -29,6 +29,9 @@ else
     app=./dist/catcursor
     gsettings set org.gnome.shell enabled-extensions "['catcursor@local']"
 fi
+# The extension itself runs in GNOME Shell. Its app directory is native only.
+test ! -e "$client/web"
+test -z "$(find "$client" -type f \( -iname '*.html' -o -iname '*.css' -o -iname '*.js' \) -print -quit)"
 export client app
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0'
 gsettings set org.gnome.desktop.interface enable-animations false

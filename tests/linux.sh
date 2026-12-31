@@ -27,6 +27,12 @@ for i in $(seq 1 60); do
     sleep .2
 done
 "$app" --active
+# Normal tracking must not start Studio or a browser runtime.
+grep -Fq '/libcatcursor_engine.so' "/proc/$pid/maps"
+if grep -Eiq 'lib(webkit|javascriptcore)' "/proc/$pid/maps" || pgrep -P "$pid" -x CatCursorStudio; then
+    echo 'Unexpected runtime in desktop mode' >&2
+    exit 1
+fi
 # In bare Xvfb, xdotool distinguishes the input-shaped popup from the root.
 window() { xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p'; }
 xdotool mousemove 240 240

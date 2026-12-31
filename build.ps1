@@ -74,6 +74,9 @@ try {
         throw "Signing failed: $($signature.Status) $($signature.StatusMessage)"
     }
 
+    # 与安装包使用同一份文件清单，避免把旧构建残留带入受保护目录。
+    $names = @( & (Join-Path $PSScriptRoot 'packaging\windows\payload-files.ps1') )
+
     # 4. 停掉正在运行的旧实例，否则复制会被占用文件阻塞
     if (Get-Process -Name CatCursor, CatCursorStudio -ErrorAction SilentlyContinue) {
         Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
@@ -86,7 +89,12 @@ try {
     # 5. 复制到受保护目录（UIAccess 只信任 Program Files 等安全位置）
     if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -Path (Join-Path $PSScriptRoot 'dist\*') -Destination $InstallDir -Recurse -Force
+    $dist = Join-Path $PSScriptRoot 'dist'
+    foreach ($name in $names) {
+        $target = Join-Path $InstallDir $name
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+        Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $target -Force
+    }
 
     $installed = Join-Path $InstallDir 'CatCursor.exe'
     Write-Output "UIAccess build installed: $installed"

@@ -3,6 +3,7 @@
 // A separate closure per Engine keeps controls, contacts and clocks isolated.
 (function (buffer, canvas) {
   "use strict";
+  const { CatRig, CatClips, CatController } = createRig(canvas);
   const out = new Float64Array(buffer);
   const B = 2 * Math.PI,
     VA = Math.sin(CatRig.ELEVATION),
@@ -214,7 +215,7 @@
       a = 1 - Math.pow(1 - e, 3),
       c = A.s * (8 + 34 * a);
     (canvas.beginPath(),
-      canvas.ellipse(A.x, A.y, c, c * VA, 0, 0, B),
+      canvas.ellipse(A.x, A.y, c, c * VA),
       (canvas.fillStyle = `rgba(0,0,0,${0.07 * (1 - e)})`),
       canvas.fill(),
       (canvas.lineWidth = 2.5 * (1 - e) + 0.5),
@@ -386,11 +387,12 @@
           E.fillStyle = "rgba(0,0,0,.03)";
           for (let D = 0; D < 6; D++) {
             const u = S * (1.22 - D * 0.12);
-            (E.beginPath(), E.ellipse(U, m, u, u * VA, 0, 0, B), E.fill());
+            (E.beginPath(), E.ellipse(U, m, u, u * VA), E.fill());
           }
         }
-        function i(E) {
-          const S = A.r,
+        function drawYarn() {
+          const E = canvas,
+            S = A.r,
             U = b();
           (E.save(), (E.lineCap = E.lineJoin = "round"), qA(E));
           const m = [{ x: A.x, y: A.z * VA - 2 }].concat(A.tail.map((u) => ({ x: u.x, y: u.z * VA - 1.5 })));
@@ -432,7 +434,7 @@
           }
           (E.stroke(), E.restore());
         }
-        return { b: A, bounds: h, push: T, step: iA, carry: R, center: b, draw: i };
+        return { b: A, bounds: h, push: T, step: iA, carry: R, center: b, drawYarn };
       })(),
       GA = [];
     cA.on("hit", ({ side: A, x: e, y: a }) => {
@@ -649,7 +651,7 @@
         canvas.scale(dpi, dpi);
         canvas.translate(a / dpi - ZA.x, b / dpi - ZA.y);
         for (const impact of GA) drawImpact(impact);
-        CatRig.draw(canvas, ZA.pose, { x: ZA.x, y: ZA.y, scale: ZA.scale, view: [0, 0, fA, height] });
+        CatRig.drawPose(ZA.pose, { x: ZA.x, y: ZA.y, scale: ZA.scale, view: [0, 0, fA, height] }, dpi);
         return;
       case 14: {
         // Discrete viewing angles only apply to the frame inspector.
@@ -658,14 +660,14 @@
         const phase = c / (clip.loop ? clip.frames : clip.frames - 1);
         const pose = clip.pose(phase, yaw);
         pose.root.yaw += yaw;
-        CatRig.draw(canvas, pose, { x: e / 2, y: e * 0.75, scale: e / 192, debug: !!d, view: [0, 0, e, e] });
+        CatRig.drawPose(pose, { x: e / 2, y: e * 0.75, scale: e / 192, debug: !!d, view: [0, 0, e, e] }, 1);
         return;
       }
       case 13: {
         const p = oA.center();
         canvas.scale(dpi, dpi);
         canvas.translate(a / dpi - p.x, b / dpi - p.y);
-        oA.draw(canvas);
+        oA.drawYarn();
         if (c > 0) {
           const phase = ((1.4 - c) / 0.7) % 1;
           const r = oA.b.r + 9 + 32 * phase;

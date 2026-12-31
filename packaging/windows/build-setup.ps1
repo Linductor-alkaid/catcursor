@@ -7,19 +7,7 @@ $icon = Join-Path $root 'src\cat.ico'
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $source = Join-Path $PSScriptRoot 'CatCursorSetup.cs'
 
-# Package the two executables and the exact assets from this checkout.
-# Ignore unrelated content and previous versions in the output directory.
-$names = @('CatCursor.exe', 'CatCursorStudio.exe', 'README.md', 'LICENSE', 'EUI-NEO-LICENSE.txt',
-           'QuickJS-LICENSE.txt', 'PlutoVG-LICENSE.txt', 'assets\Font Awesome 7 Free-Solid-900.otf',
-           'assets\JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf')
-$names += @(Get-ChildItem -LiteralPath (Join-Path $root 'assets') -File -Recurse |
-    Where-Object { $_.Extension -in '.png', '.mp3' } |
-    ForEach-Object { $_.FullName.Substring($root.Length + 1) })
-foreach ($name in $names) {
-    if (!(Test-Path -LiteralPath (Join-Path $dist $name) -PathType Leaf)) {
-        throw "Missing dist\$name. Run .\build.ps1 first."
-    }
-}
+$names = @( & (Join-Path $PSScriptRoot 'payload-files.ps1') )
 $cache = Join-Path $root '.cache'
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
 $payload = Join-Path $dist 'CatCursor-Portable-0.4.2-x64.zip'

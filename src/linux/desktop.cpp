@@ -9,15 +9,17 @@
 #include <cmath>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace desktop {
+using std::string;
 static GtkWidget *layer;
 static Display *display;
 static Window root;
-static int xi, fixes, hotkey, buttons, x, y, scale;
-static bool wayland, enabled, ctrl, busy, arrow = true, aim, onDesktop;
+static int xi, fixes, hotkey, x, y, scale;
+static bool wayland, enabled, ctrl, busy, arrow = true, leftDown, onDesktop;
 static Window lastWindow = ~0UL;
-static Send send;
+static Input *input;
 static void (*toggle)();
 static std::vector<int> yarn;
 static std::vector<GdkRectangle> work, shellWork;
@@ -28,7 +30,7 @@ static std::atomic<gint64> lease{0};
 static std::thread guard;
 
 // The X server undoes HideCursor on disconnect (even after SIGKILL). A separate
-// connection also lets us restore it if either the desktop client stalls.
+// connection also lets us restore it if the desktop client stalls.
 static void watchCursor() {
     Display *d = XOpenDisplay(nullptr);
     if (!d) return;
@@ -57,7 +59,10 @@ static void cursor() {
             (name.empty() && image->xhot <= 2 && image->yhot <= 2);
     XFree(image);
     bool next = name == "watch" || name == "wait" || name == "progress" || name == "left_ptr_watch";
-    if (enabled && busy != next) send(next ? "busy 1" : "busy 0");
+    if (enabled && busy != next) {
+        input->engine.busy(next);
+        input->dirty = true;
+    }
     busy = next;
 }
 
@@ -82,16 +87,35 @@ static void applyShape() {
     cairo_region_destroy(region);
 }
 
-void shape(const std::vector<int> &ball) {
-    yarn = ball;
+void updateShape() {
+    const auto &scene = input->engine.scene;
+    static unsigned revision;
+    if (!input->placed || !input->engine.settings.yarn) {
+        if (!yarn.empty()) {
+            yarn.clear();
+            applyShape();
+        }
+        return;
+    }
+    if (!yarn.empty() && revision == scene.ballRevision) return;
+    revision = scene.ballRevision;
+    // Reuse both buffers. Flash and lift can change the pixels without moving
+    // the hit region, in which case GTK need not submit a new input shape.
+    static std::vector<int> next;
+    next = {int(scene.ball.x), int(scene.ball.y), int(scene.radius)};
+    for (auto p : scene.tail) {
+        next.push_back(int(p.x));
+        next.push_back(int(p.y));
+    }
+    if (next == yarn) return;
+    yarn.swap(next);
     applyShape();
 }
 
 void resize() {
     auto *gdk = gtk_widget_get_display(layer);
     scale = gtk_widget_get_scale_factor(layer);
-    std::ostringstream areas;
-    areas << "areas";
+    std::vector<cat::Area> areas;
     work.clear();
     int width = shellWidth, height = shellHeight;
     auto monitors = shellWork;
@@ -112,7 +136,7 @@ void resize() {
         r.width *= scale;
         r.height *= scale;
         work.push_back(r);
-        areas << ' ' << r.x << ' ' << r.y << ' ' << r.x + r.width << ' ' << r.y + r.height;
+        areas.push_back({float(r.x), float(r.y), float(r.x + r.width), float(r.y + r.height)});
     }
     if (work.empty()) return;
     if (wayland) {
@@ -121,7 +145,9 @@ void resize() {
         gtk_window_move(GTK_WINDOW(layer), 0, 0);
         gtk_window_resize(GTK_WINDOW(layer), width, height);
     }
-    send(areas.str());
+    // Only the ball is confined to work areas. The pet can follow into panels.
+    input->engine.bounds(std::move(areas), scale, {0, 0, float(width * scale), float(height * scale)});
+    input->dirty = true;
     applyShape();
 }
 
@@ -142,14 +168,25 @@ void place(bool flash) {
     auto r = work.front();
     for (auto area : work)
         if (px >= area.x && px < area.x + area.width && py >= area.y && py < area.y + area.height) r = area;
-    shape({});
-    send("yarn 1 reset " + to_string(r.x + r.width * (flash ? 50 : 70) / 100) + " " +
-         to_string(r.y + r.height * (flash ? 50 : 72) / 100) + (flash ? " 1" : " 0"));
+    input->engine.recall({float(r.x + r.width * (flash ? 50 : 70) / 100),
+                          float(r.y + r.height * (flash ? 50 : 72) / 100)}, flash);
+    input->placed = input->dirty = true;
 }
 
-static void pointer(const char *kind, int button) {
-    send(string(kind) + " " + to_string(x) + " " + to_string(y) + " " + to_string(button) + " " +
-         to_string(buttons) + (ctrl ? " 1" : " 0"));
+static cat::Point pointer() { return {float(x), float(y)}; }
+
+static void moved() {
+    input->engine.move(pointer());
+    input->dirty = true;
+}
+
+static void cancel() {
+    // A press can still be inside the controller's grip delay when we pause.
+    if (leftDown || input->engine.scene.dragging) {
+        input->engine.button(input->engine.scene.pointer, 0, false);
+        leftDown = false;
+        input->dirty = true;
+    }
 }
 
 static bool desktopWindow(Window id) {
@@ -188,22 +225,19 @@ static bool sample(bool force = false) {
         ctrl = control;
         applyShape();
     }
-    if (force || oldX != x || oldY != y) pointer("move", -1);
+    if (force || oldX != x || oldY != y) moved();
     return true;
 }
 
 static void click(int button, bool down) {
     if (!wayland && !sample()) return;
     if (button >= 1 && button <= 3) {
-        const int bits[] = {0, 1, 4, 2};
-        if (down)
-            buttons |= bits[button];
-        else
-            buttons &= ~bits[button];
-        pointer(down ? "down" : "up", button - 1);
+        if (button == 1) leftDown = down;
+        input->engine.button(pointer(), button - 1, down, ctrl);
+        input->dirty = true;
     } else if (!ctrl && down && button >= 4 && button <= 7) {
-        const char *wheel[] = {"0 -100", "0 100", "-100 0", "100 0"};
-        send(string("wheel ") + wheel[button - 4]);
+        input->engine.wheel(button % 2 ? 100 : -100);
+        input->dirty = true;
     }
 }
 
@@ -237,14 +271,14 @@ static void shellEvent(const char *line) {
             pendingPlace = false;
             place(pendingFlash);
         }
-        if (enabled) pointer("move", -1);
+        if (enabled) moved();
     } else if (enabled && verb == "button" && fields >> a >> b && a >= 1 && a <= 3) {
         click(a, b);
     } else if (enabled && verb == "wheel" && !ctrl && fields >> a >> b) {
-        send("wheel " + to_string(a) + " " + to_string(b));
+        input->engine.wheel(b ? b : a);
+        input->dirty = true;
     } else if (verb == "cancel") {
-        buttons = 0;
-        send("cancel 0 0 0 0 0");
+        cancel();
     }
 }
 
@@ -278,26 +312,22 @@ void tick(bool active, int mode) {
     bool changed = active != enabled;
     enabled = active;
     if (changed) {
-        buttons = 0;
-        send("cancel 0 0 0 0 0");
-        if (active) send(busy ? "busy 1" : "busy 0");
+        cancel();
+        if (active) input->engine.busy(busy);
     }
     if (!active) {
         lease = 0;
         if (changed) applyShape();
         return;
     }
-    if (wayland && changed) {
-        applyShape();
-        pointer("move", -1);
-    }
+    if (wayland && changed) applyShape();
     if (!wayland && !sample(changed)) {
         lease = 0;
         return;
     }
-    bool dot = mode == 2 || (mode == 1 && (onDesktop || (buttons & 1)));
-    if (dot != aim) send(dot ? "aim 1" : "aim 0");
-    aim = dot;
+    bool dot = mode == 2 || (mode == 1 && (onDesktop || leftDown));
+    if (dot != input->aim) input->dirty = true;
+    input->aim = dot;
     lease = mode && arrow ? g_get_monotonic_time() + 1000000 : 0;
 }
 
@@ -319,17 +349,17 @@ static GdkFilterReturn filter(GdkXEvent *raw, GdkEvent *, gpointer) {
     return GDK_FILTER_CONTINUE;
 }
 
-bool start(GtkWidget *window, Send output, void (*pause)()) {
+bool start(GtkWidget *window, Input &state, void (*pause)()) {
     layer = window;
-    send = output;
+    input = &state;
     toggle = pause;
     auto *gdk = gtk_widget_get_display(layer);
     wayland = GDK_IS_WAYLAND_DISPLAY(gdk);
     if (wayland) {
-        auto *input = g_io_channel_unix_new(STDIN_FILENO);
-        g_io_channel_set_flags(input, G_IO_FLAG_NONBLOCK, nullptr);
-        shellSource = g_io_add_watch(input, GIOCondition(G_IO_IN | G_IO_HUP | G_IO_ERR), shellInput, nullptr);
-        g_io_channel_unref(input);
+        auto *channel = g_io_channel_unix_new(STDIN_FILENO);
+        g_io_channel_set_flags(channel, G_IO_FLAG_NONBLOCK, nullptr);
+        shellSource = g_io_add_watch(channel, GIOCondition(G_IO_IN | G_IO_HUP | G_IO_ERR), shellInput, nullptr);
+        g_io_channel_unref(channel);
         g_signal_connect(layer, "notify::scale-factor",
                          G_CALLBACK(+[](GtkWidget *, GParamSpec *, gpointer) { resize(); }), nullptr);
         resize();

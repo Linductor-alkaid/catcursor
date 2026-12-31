@@ -16,25 +16,12 @@ struct Ink {
 };
 
 enum Op {
-    Save, Restore, BeginPath, ClosePath, Fill, Stroke, Clip, GetTransform,
-    Translate, Scale, Rotate, Transform, SetTransform, ResetTransform,
-    Move, Line, Quad, Cubic, Rect, Arc, Ellipse,
+    Save, Restore, BeginPath, ClosePath, Fill, Stroke, Clip,
+    Translate, Scale, Rotate,
+    Move, Line, Quad, Cubic, Arc, Ellipse,
     GetAlpha, SetAlpha, Width, Cap, Join, FillColor, StrokeColor
 };
 
-JSValue transform(JSContext* ctx, plutovg_canvas_t* canvas) {
-    plutovg_matrix_t m;
-    plutovg_canvas_get_matrix(canvas, &m);
-    JSValue obj = JS_NewObject(ctx);
-    if (JS_IsException(obj)) return obj;
-    JS_SetPropertyStr(ctx, obj, "a", JS_NewFloat64(ctx, m.a));
-    JS_SetPropertyStr(ctx, obj, "b", JS_NewFloat64(ctx, m.b));
-    JS_SetPropertyStr(ctx, obj, "c", JS_NewFloat64(ctx, m.c));
-    JS_SetPropertyStr(ctx, obj, "d", JS_NewFloat64(ctx, m.d));
-    JS_SetPropertyStr(ctx, obj, "e", JS_NewFloat64(ctx, m.e));
-    JS_SetPropertyStr(ctx, obj, "f", JS_NewFloat64(ctx, m.f));
-    return obj;
-}
 } // namespace
 
 struct Canvas::State {
@@ -64,7 +51,7 @@ struct Canvas::State {
         auto* g = state->canvas;
         if (!g) return JS_ThrowTypeError(ctx, "No active drawing surface");
         if (argc < count) return JS_ThrowTypeError(ctx, "Missing drawing arguments");
-        float p[7];
+        float p[6];
         for (int i = 0; i < count; ++i) {
             double v;
             if (JS_ToFloat64(ctx, &v, argv[i]) < 0) return JS_EXCEPTION;
@@ -93,7 +80,6 @@ struct Canvas::State {
         case Line: plutovg_canvas_line_to(g, p[0], p[1]); break;
         case Quad: plutovg_canvas_quad_to(g, p[0], p[1], p[2], p[3]); break;
         case Cubic: plutovg_canvas_cubic_to(g, p[0], p[1], p[2], p[3], p[4], p[5]); break;
-        case Rect: plutovg_canvas_rect(g, p[0], p[1], p[2], p[3]); break;
         case Arc:
             plutovg_canvas_arc(g, p[0], p[1], p[2], p[3], p[4], argc > 5 && JS_ToBool(ctx, argv[5]));
             break;
@@ -104,15 +90,6 @@ struct Canvas::State {
         case Translate: plutovg_canvas_translate(g, p[0], p[1]); break;
         case Scale: plutovg_canvas_scale(g, p[0], p[1]); break;
         case Rotate: plutovg_canvas_rotate(g, p[0]); break;
-        case GetTransform: return transform(ctx, g);
-        case ResetTransform: plutovg_canvas_reset_matrix(g); break;
-        case Transform:
-        case SetTransform: {
-            plutovg_matrix_t m{p[0], p[1], p[2], p[3], p[4], p[5]};
-            if (op == SetTransform) plutovg_canvas_set_matrix(g, &m);
-            else plutovg_canvas_transform(g, &m);
-            break;
-        }
         // Canvas paths survive painting. The rig frequently follows fill()
         // with clip() or stroke() on the same outline.
         case Fill:
@@ -257,9 +234,6 @@ struct Canvas::State {
         for(int i=0;i<7;++i)
             JS_SetPropertyStr(ctx,obj,funcs[i],JS_NewCFunctionMagic(ctx,kernel,funcs[i],0,
                               JS_CFUNC_generic_magic,(id<<4)|i));
-        auto global=JS_GetGlobalObject(ctx);
-        JS_SetPropertyStr(ctx,global,"__rig",JS_DupValue(ctx,obj));
-        JS_FreeValue(ctx,global);
     }
 
     void bind() {
@@ -267,25 +241,25 @@ struct Canvas::State {
         JSRuntime* rt = JS_GetRuntime(ctx);
         JS_NewClassID(rt, &id);
         JSClassDef def{};
-        def.class_name = "Canvas2D";
-        if (JS_NewClass(rt, id, &def) < 0) throw std::runtime_error("Cannot register Canvas2D");
+        def.class_name = "PlutoVG";
+        if (JS_NewClass(rt, id, &def) < 0) throw std::runtime_error("Cannot register PlutoVG");
         obj = JS_NewObjectClass(ctx, id);
         if (JS_IsException(obj) || JS_SetOpaque(obj, this) < 0)
-            throw std::runtime_error("Cannot create Canvas2D");
+            throw std::runtime_error("Cannot create PlutoVG");
         bindKernels(id);
         auto function = [&](const char* name, int length, JSCFunctionMagic* fn) {
             return JS_NewCFunctionMagic(ctx, fn, name, length, JS_CFUNC_generic_magic, id);
         };
         auto method = [&](const char* name, int length, JSCFunctionMagic* fn) {
             if (JS_SetPropertyStr(ctx, obj, name, function(name, length, fn)) < 0)
-                throw std::runtime_error("Cannot bind Canvas2D method");
+                throw std::runtime_error("Cannot bind PlutoVG method");
         };
         auto style = [&](const char* name, JSCFunctionMagic* set, JSCFunctionMagic* get = nullptr) {
             JSAtom atom = JS_NewAtom(ctx, name);
             int result = JS_DefinePropertyGetSet(ctx, obj, atom,
                 get ? function(name, 0, get) : JS_UNDEFINED, function(name, 1, set), JS_PROP_ENUMERABLE);
             JS_FreeAtom(ctx, atom);
-            if (result < 0) throw std::runtime_error("Cannot bind Canvas2D style");
+            if (result < 0) throw std::runtime_error("Cannot bind PlutoVG style");
         };
         method("save", 0, draw<Save>);
         method("restore", 0, draw<Restore>);
@@ -295,19 +269,14 @@ struct Canvas::State {
         method("lineTo", 2, draw<Line, 2>);
         method("quadraticCurveTo", 4, draw<Quad, 4>);
         method("bezierCurveTo", 6, draw<Cubic, 6>);
-        method("rect", 4, draw<Rect, 4>);
         method("arc", 5, draw<Arc, 5>);
-        method("ellipse", 7, draw<Ellipse, 7>);
+        method("ellipse", 4, draw<Ellipse, 4>);
         method("fill", 0, draw<Fill>);
         method("stroke", 0, draw<Stroke>);
         method("clip", 0, draw<Clip>);
         method("translate", 2, draw<Translate, 2>);
         method("scale", 2, draw<Scale, 2>);
         method("rotate", 1, draw<Rotate, 1>);
-        method("transform", 6, draw<Transform, 6>);
-        method("setTransform", 6, draw<SetTransform, 6>);
-        method("getTransform", 0, draw<GetTransform>);
-        method("resetTransform", 0, draw<ResetTransform>);
         style("globalAlpha", draw<SetAlpha, 1>, draw<GetAlpha>);
         style("lineWidth", draw<Width, 1>);
         style("lineCap", draw<Cap>);

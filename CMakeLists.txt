@@ -15,6 +15,16 @@ set(EUI_RENDER_BACKEND opengl CACHE STRING "")
 # 未签名或不在安全目录运行时 Windows 不会授予 UIAccess，程序仍可正常运行并回退。
 option(CATCURSOR_UIACCESS "Request the UIAccess token for the desktop overlay" OFF)
 
+# On Linux both executables use the same private engine, including the embedded
+# rig, audio and rasterizer. Compile its bundled static dependencies as PIC too.
+set(engine_type STATIC)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(engine_type SHARED)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_compile_options(-ffunction-sections -fdata-sections)
+    add_link_options(LINKER:--gc-sections)
+endif()
+
 # v0.6.9. Reuse a sibling source checkout only when it matches the pinned release.
 set(eui_commit 153c4d4d7ed6d98bbaf905de41cbd3a0a118bb37)
 set(EUI_NEO_DIR "" CACHE PATH "Use a local EUI-NEO v0.6.9 source tree")
@@ -76,10 +86,16 @@ foreach(script rig scene)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
     CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
-add_library(cat_engine STATIC ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp
+add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp
     ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
 target_include_directories(cat_engine PUBLIC ${native} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(cat_engine PUBLIC eui::neo PRIVATE cat_script plutovg eui_zlib)
+target_link_libraries(cat_engine PRIVATE eui::neo cat_script plutovg eui_zlib)
+if(engine_type STREQUAL "SHARED")
+    set_target_properties(cat_engine PROPERTIES OUTPUT_NAME catcursor_engine NO_SONAME ON)
+    # Keep bundled third-party symbols private to the engine.
+    target_link_options(cat_engine PRIVATE LINKER:--exclude-libs,ALL)
+    install(TARGETS cat_engine LIBRARY DESTINATION .)
+endif()
 if(MSVC)
     target_compile_options(cat_engine PUBLIC /utf-8 /EHsc)
     target_compile_definitions(cat_engine PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
@@ -118,11 +134,15 @@ else()
     pkg_check_modules(LINUX_DESKTOP REQUIRED IMPORTED_TARGET gtk+-3.0 ayatana-appindicator3-0.1
         xi xfixes x11 libpulse-mainloop-glib)
     add_executable(CatCursor src/linux/main.cpp src/linux/desktop.cpp src/linux/volume.cpp)
-    target_link_libraries(CatCursor PRIVATE cat_engine PkgConfig::LINUX_DESKTOP)
+    target_link_libraries(CatCursor PRIVATE cat_engine PkgConfig::LINUX_DESKTOP Threads::Threads)
     set_target_properties(CatCursor PROPERTIES OUTPUT_NAME catcursor)
+    set_target_properties(CatCursor CatCursorStudio PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 
 enable_testing()
+add_test(NAME native_only COMMAND "${CMAKE_COMMAND}"
+    "-Ddesktop=$<TARGET_FILE:CatCursor>" "-Dstudio=$<TARGET_FILE:CatCursorStudio>"
+    "-Dengine=$<TARGET_FILE:cat_engine>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native-only.cmake")
 if(WIN32)
     add_test(NAME tray COMMAND tray_test)
     set_tests_properties(tray PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

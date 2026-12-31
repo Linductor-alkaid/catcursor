@@ -65,11 +65,12 @@ jobs:
           app="$root/usr/lib/catcursor"
           test -x "$app/catcursor"
           test -x "$app/CatCursorStudio"
+          test -s "$app/libcatcursor_engine.so"
           test -s "$app/assets/black/badge.png"
           test -s "$app/assets/rabbit/actions.png"
           test -s "$app/assets/audio/meow1.mp3"
           test ! -d "$app/web"
-          if dpkg-deb -f dist/*.deb Depends | grep -qi webkit; then exit 1; fi
+          if dpkg-deb -f dist/*.deb Depends | grep -Eqi 'webkit|javascriptcore'; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: CatCursor-${{ matrix.release }}

@@ -81,6 +81,20 @@ endif()
 target_include_directories(cat_engine PUBLIC ${native})
 target_link_libraries(cat_engine PRIVATE eui::neo plutovg eui_zlib)
 if(engine_type STREQUAL "SHARED")
+    # libstdc++ 10 ships <charconv> but lacks floating-point to_chars.
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("#include <charconv>
+        int main() {
+            char buf[64];
+            std::to_chars(buf, buf + sizeof(buf), 0.5, std::chars_format::fixed);
+        }" CAT_HAS_FLOAT_TO_CHARS)
+    if(NOT CAT_HAS_FLOAT_TO_CHARS)
+        find_path(DOUBLE_CONVERSION_INCLUDE_DIR double-conversion/double-conversion.h REQUIRED)
+        find_library(DOUBLE_CONVERSION_LIBRARY double-conversion REQUIRED)
+        target_include_directories(cat_engine PRIVATE "${DOUBLE_CONVERSION_INCLUDE_DIR}")
+        target_link_libraries(cat_engine PRIVATE "${DOUBLE_CONVERSION_LIBRARY}")
+        target_compile_definitions(cat_engine PRIVATE CAT_USE_DOUBLE_CONVERSION=1)
+    endif()
     set_target_properties(cat_engine PROPERTIES OUTPUT_NAME catcursor_engine NO_SONAME ON)
     # Keep bundled third-party symbols private to the engine.
     target_link_options(cat_engine PRIVATE LINKER:--exclude-libs,ALL)

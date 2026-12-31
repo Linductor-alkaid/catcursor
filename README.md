@@ -39,7 +39,9 @@
 | 旧版 GNOME、禁用扩展的 GNOME、KDE Plasma · Wayland | [眨眼小猫光标](#theme)或窗口试玩 |
 | 其他 Wayland 桌面 | 窗口试玩，支持 Xcursor 的桌面可尝试手动选择主题 |
 
-只看试玩、图鉴或骨骼无需 GNOME 扩展。0.4.2 已在 Ubuntu 24.04 amd64 上通过 X11（Xvfb）、GNOME Shell 46（嵌套 Wayland）和 `.deb` 隔离安装、卸载测试。其他发行版和 GNOME 版本尚未验证。
+只看试玩、图鉴或骨骼无需 GNOME 扩展。Ubuntu 20.04、22.04、24.04 和 26.04 的 amd64 包均已在对应版本的用户空间通过 X11（Xvfb，100% / 200% 缩放）、Studio 启动和 `.deb` 隔离安装、卸载测试。四个环境共用宿主内核，未逐台验证实体机或显卡驱动。
+
+Wayland 桌面跟随已验证 Ubuntu 24.04 的 GNOME Shell 46（嵌套会话）和 Ubuntu 26.04 的 GNOME Shell 50（无头会话）。扩展也声明兼容 GNOME 47–49，但尚未实测。
 
 <a id="windows"></a>
 ## Windows 安装
@@ -104,7 +106,7 @@ catcursor
 
 安装后，在应用菜单中搜索 **Cat Cursor** 或以普通用户运行 `catcursor`。**不要用 sudo 启动。** 安装过程不会自动开启扩展、修改光标、注销桌面或设置自启动。
 
-- **X11**　开启合成器后可直接跟随。没有合成器时会打开试玩窗口。Ubuntu 22.04 默认 GNOME 版本较旧，需要全局交互时可在登录界面选择 Xorg 会话。
+- **X11**　开启合成器后可直接跟随。没有合成器时会打开试玩窗口。Ubuntu 20.04 和 22.04 自带的 GNOME 版本不在扩展支持范围内，需要全局跟随时请在登录界面选择 Xorg 会话。
 - **Wayland**　启动器优先尝试 GNOME 扩展，不可用时会说明原因并提供兼容选项。单独设置 `GDK_BACKEND=x11` 不能让 XWayland 获得整个桌面的输入。
 - **仅打开窗口**　运行 `catcursor --play` 试玩，`catcursor --sheet` 查看动作图鉴，`catcursor --bones` 查看骨骼。单独打开时，关窗即退出。
 
@@ -147,23 +149,32 @@ sudo apt remove catcursor
 <details>
 <summary><strong>从源码构建 Linux 版或制作 .deb</strong></summary>
 
-以下依赖参照 [Build installers 打包示例](packaging/installers.yml.example) 中的 Ubuntu 22.04 和 24.04 配置。建议使用 GCC 12、CMake 3.18 或更高版本。在仓库根目录运行以下命令。
+请在目标版本的 Ubuntu 上分别构建。先在仓库根目录安装公共依赖，再按本机版本选择工具链。切换系统或编译器时，请使用独立的源码目录，不要复用 `.cache/native-linux`。
 
 ```bash
 sudo apt update
-sudo apt install build-essential g++-12 cmake git pkg-config ninja-build \
+sudo apt install build-essential git pkg-config ninja-build \
   libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libglib2.0-dev \
-  libcurl4-openssl-dev libgl1-mesa-dev libegl1-mesa-dev \
+  libcurl4-openssl-dev libgl-dev libegl-dev \
   libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \
   libxi-dev libxfixes-dev libwayland-dev wayland-protocols libxkbcommon-dev \
   dpkg-dev desktop-file-utils python3-pil x11-apps
 
-export CC=gcc-12 CXX=g++-12
+. /etc/os-release
+case "$VERSION_ID" in
+  20.04)
+    sudo apt install g++-10 libdouble-conversion-dev python3-pip
+    python3 -m pip install --user --only-binary=:all: cmake==3.31.6
+    export PATH="$HOME/.local/bin:$PATH" CC=gcc-10 CXX=g++-10 ;;
+  22.04) sudo apt install g++-12 cmake; export CC=gcc-12 CXX=g++-12 ;;
+  24.04) sudo apt install g++-13 cmake; export CC=gcc-13 CXX=g++-13 ;;
+  26.04) sudo apt install g++-15 cmake; export CC=gcc-15 CXX=g++-15 ;;
+esac
 ./package-deb.sh
 ls -lh dist/*.deb
 ```
 
-`package-deb.sh` 会运行 `./build.sh`，为桌面程序、Studio 和共享引擎计算动态库依赖，再打包启动器、光标主题与 GNOME 扩展。请在目标发行版上分别构建，避免混用不同系统的二进制文件。
+`package-deb.sh` 会运行 `./build.sh`，为桌面程序、Studio 和共享引擎计算动态库依赖，再打包启动器、光标主题与 GNOME 扩展。Ubuntu 20.04 的系统 CMake 低于项目要求的 3.18，且 GCC 10 的标准库缺少浮点 `std::to_chars`。构建时仅在检测到缺少该接口时使用 `double-conversion` 格式化波纹透明度，不引入脚本引擎。
 
 **不安装系统包**　仅运行 `./build.sh`，X11 下直接启动 `./dist/catcursor`。移动构建产物时，请将 `catcursor`、`CatCursorStudio`、`libcatcursor_engine.so` 和 `assets/` 保留在同一目录。
 
@@ -259,10 +270,12 @@ Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预�
 
 ### Linux
 
-在目标系统完成构建后，用普通用户运行。脚本使用临时配置、隔离显示器和私有 D-Bus。下列包名按 Ubuntu 24.04 amd64 举例。
+在目标系统完成构建后，用普通用户运行。脚本使用临时配置、隔离显示器和私有 D-Bus。下列命令按 Ubuntu 24.04 amd64 举例，其他版本请替换包名。
 
 ```bash
-sudo apt install xvfb xauth xcompmgr xdotool procps dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil
+# 20.04 / 22.04 请将 adwaita-icon-theme 换成 adwaita-icon-theme-full
+sudo apt install xvfb xauth xcompmgr xdotool procps dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil \
+  gsettings-desktop-schemas fonts-dejavu-core libgl1-mesa-dri libglx-mesa0 adwaita-icon-theme
 ./tests/linux.sh
 ./tests/deb.sh dist/catcursor_0.4.2-1+ubuntu24.04_amd64.deb
 
@@ -275,11 +288,11 @@ CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 
 - CTest 的 `motion` 直接检查 C++ 的摇动识别、连击队列、冲击关键帧、部件延时、跨角度混合、镜像和过渡中断、指针追随和转向、走跑切换、落脚顺序、缩放平移、拍爪与拖拽、毛线球的平移、击打与抓取、犬类垂耳与口鼻、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建绘图表面。
 - CTest 的 `native_only` 扫描产物中的脚本引擎标记。Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
-- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，并确认跟随模式未启动 Studio 或加载 WebKit。
-- `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、是否引入浏览器依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
+- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，确认日常跟随不启动 Studio、不加载 WebKit 或 QuickJS。随后打开图鉴，确认 Studio 窗口可见且加载了原生引擎，再发送骨骼和试玩命令。
+- `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、私有引擎目录是否混入网页或脚本文件、包是否引入浏览器或 QuickJS 依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 
-[Build installers 打包示例](packaging/installers.yml.example) 包含 Windows x64 离线安装器、免安装 ZIP 和 Ubuntu 22.04 / 24.04 的 `.deb` 构建与文件检查。本仓库未启用该工作流。示例中由标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。
+[Build installers 打包示例](packaging/installers.yml.example) 包含 Windows x64 离线安装器、免安装 ZIP，并在 Ubuntu 20.04 / 22.04 / 24.04 / 26.04 容器中分别构建 `.deb`、运行 X11 和安装包测试。本仓库未启用该工作流。示例中由标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。
 
 ### 动画逐像素对照与性能回归（Linux）
 
@@ -297,6 +310,8 @@ python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-cl
 - 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。`--gait` 另加 1,568 帧，检查慢行、冲刺、急停和拍爪期间切换角色与缩放，全程不重置控制器。`--effects` 另加 756 帧，检查毛线球召回闪光、加载、音量变化触发的叫声、角色切换和穿插绘制的骨骼预览。`--controller` 另加 3,584 帧，用实际指针折返触发轻摇和猛摇，检查睡眠与唤醒、冲刺连击、反向滚轮、长按与毛线球演示。六个选项同时启用共对照 38,528 帧，不改变性能测试的工作量。
 - 对照通过后，固定在同一逻辑 CPU 上，两版进程在每批开始前同步，依次运行同一小段操作（4 帧移动、6 帧互动或 320 帧仅更新），按角色和轮次交换先后顺序，通信不计时。每轮普通 742 帧、高精度 140 帧，整帧耗时包含输入处理、动画更新及宠物与毛线球绘制。不计初始化、预热、像素对照、图鉴和系统合成。另将连续操作重复 3 次（每轮 6,720 帧），只计输入与 `Engine::tick`，不调用绘制，不计入整帧合计。
 - 默认 5 轮，普通、高精度、整帧合计和仅更新四项都须每帧平均耗时的轮间中位数下降且过半轮次更快，否则返回非零。可用 `--cpu` 指定核心、`--rounds` 增加轮次。分阶段迁移时，先备份上阶段通过验收的库并将其作为第一个参数，再单独与迁移前基线比较。
+
+Ubuntu 20.04、22.04、24.04 和 26.04 的 amd64 安装包分别解包后，与各自系统上编译的 `f1c873c` 对照，每版 38,528 帧的状态和像素均一致。
 
 直接与 `f1c873c` 比较测得的是整版收益，包含光栅优化。要单独评估动画迁移收益，可以用 [prepare-animation-control.py](tests/prepare-animation-control.py) 从该提交导出一份对照源码。它保留 JS 动作、骨骼和分层绘制，只同步 PlutoVG 内存池、阴影排序、距离场、轮廓扫描及填充与裁剪复用。目标目录必须不存在，仓库中须有基线提交。
 

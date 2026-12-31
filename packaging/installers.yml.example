@@ -32,48 +32,57 @@ jobs:
           if-no-files-found: error
 
   linux:
-    name: Linux .deb (${{ matrix.release }})
+    name: Linux .deb (Ubuntu ${{ matrix.ubuntu }})
+    runs-on: ubuntu-24.04
+    # Compile against each target's own libc, GTK and libstdc++.
+    container: ubuntu:${{ matrix.ubuntu }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            release: ubuntu22.04
-          - runner: ubuntu-24.04
-            release: ubuntu24.04
-    runs-on: ${{ matrix.runner }}
+          - ubuntu: '20.04'
+            gcc: 10
+            extra: python3-pip libdouble-conversion-dev adwaita-icon-theme-full
+          - ubuntu: '22.04'
+            gcc: 12
+            extra: cmake adwaita-icon-theme-full
+          - ubuntu: '24.04'
+            gcc: 13
+            extra: cmake adwaita-icon-theme
+          - ubuntu: '26.04'
+            gcc: 15
+            extra: cmake adwaita-icon-theme
     env:
-      CC: gcc-12
-      CXX: g++-12
+      CC: gcc-${{ matrix.gcc }}
+      CXX: g++-${{ matrix.gcc }}
+      CMAKE_GENERATOR: Ninja
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
     steps:
-      - uses: actions/checkout@v4
-      - name: Install build dependencies
+      - name: Install build and headless test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential g++-12 cmake git pkg-config ninja-build \
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential \
+            g++-${{ matrix.gcc }} ${{ matrix.extra }} pkg-config ninja-build \
             libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libglib2.0-dev \
-            libcurl4-openssl-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libcurl4-openssl-dev libgl-dev libegl-dev \
             libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \
             libxi-dev libxfixes-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            dpkg-dev desktop-file-utils python3-pil x11-apps
-      - name: Build .deb
-        run: ./package-deb.sh
-      - name: Check native Linux payload
+            dpkg-dev desktop-file-utils python3-pil x11-apps \
+            xvfb xauth xcompmgr xdotool dbus-x11 procps python3-gi gir1.2-gtk-3.0 \
+            gsettings-desktop-schemas fonts-dejavu-core libgl1-mesa-dri libglx-mesa0
+          if [ "${{ matrix.ubuntu }}" = 20.04 ]; then
+            python3 -m pip install --only-binary=:all: cmake==3.31.6
+          fi
+      - uses: actions/checkout@v4
+      - name: Build and test native .deb
         run: |
-          root=$(mktemp -d)
-          dpkg-deb -x dist/*.deb "$root"
-          app="$root/usr/lib/catcursor"
-          test -x "$app/catcursor"
-          test -x "$app/CatCursorStudio"
-          test -s "$app/libcatcursor_engine.so"
-          test -s "$app/assets/black/badge.png"
-          test -s "$app/assets/rabbit/actions.png"
-          test -s "$app/assets/audio/meow1.mp3"
-          test ! -d "$app/web"
-          if dpkg-deb -f dist/*.deb Depends | grep -Eqi 'webkit|javascriptcore'; then exit 1; fi
+          ./package-deb.sh
+          ./tests/linux.sh
+          ./tests/deb.sh dist/*+ubuntu${{ matrix.ubuntu }}_amd64.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: CatCursor-${{ matrix.release }}
+          name: CatCursor-ubuntu${{ matrix.ubuntu }}
           path: dist/*.deb
           if-no-files-found: error
 

@@ -27,10 +27,17 @@ for i in $(seq 1 60); do
     sleep .2
 done
 "$app" --active
-# Normal tracking must not start Studio or a browser runtime.
-grep -Fq '/libcatcursor_engine.so' "/proc/$pid/maps"
-if grep -Eiq 'lib(webkit|javascriptcore)' "/proc/$pid/maps" || pgrep -P "$pid" -x CatCursorStudio; then
-    echo 'Unexpected runtime in desktop mode' >&2
+check_engine() {
+    grep -Fq '/libcatcursor_engine.so' "/proc/$1/maps"
+    if grep -Eiq 'lib(webkit|javascriptcore|quickjs|cef|Qt[56]WebEngine)' "/proc/$1/maps"; then
+        echo "Unexpected browser or script runtime in process $1" >&2
+        exit 1
+    fi
+}
+check_engine "$pid"
+# Normal tracking must not start Studio.
+if pgrep -P "$pid" -x CatCursorStudio; then
+    echo 'Unexpected Studio in desktop mode' >&2
     exit 1
 fi
 # In bare Xvfb, xdotool distinguishes the input-shaped popup from the root.
@@ -73,7 +80,15 @@ test "$status" = 2
 "$app" --toggle
 sleep 1
 "$app" --active
+# Exercise the second host with the target distro's OpenGL stack. Merely
+# resolving its shared library with ldd does not check window creation.
+"$app" --sheet
+timeout 15 xdotool search --sync --onlyvisible --name '^Cat Cursor Studio$' >/dev/null
+studio=$(pgrep -P "$pid" -x CatCursorStudio)
+check_engine "$studio"
+"$app" --bones
+"$app" --play
 "$app" --exit
 wait "$pid"
-echo 'X11 trail check, input, drag, Ctrl bypass, hotkey and IPC passed'
+echo 'X11 trail check, input, drag, Ctrl bypass, hotkey, IPC and Studio launch passed'
 TEST

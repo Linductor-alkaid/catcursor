@@ -5,7 +5,11 @@
 #include "paint.h"
 #include "engine.h"
 #include <cmath>
+#ifdef CAT_USE_DOUBLE_CONVERSION
+#include <double-conversion/double-conversion.h>
+#else
 #include <charconv>
+#endif
 #include <string_view>
 #include <iterator>
 #include <stdexcept>
@@ -17,12 +21,22 @@ namespace {
 void rippleColor(plutovg_canvas_t* canvas,std::string_view prefix,double alpha) {
     char css[64];
     prefix.copy(css,prefix.size());
+#ifdef CAT_USE_DOUBLE_CONVERSION
+    // Keep the same shortest decimal and 1e-6 cutoff on older libstdc++.
+    double_conversion::StringBuilder builder(css+prefix.size(),int(sizeof(css)-prefix.size()));
+    if(!double_conversion::DoubleToStringConverter::EcmaScriptConverter().ToShortest(alpha,&builder))
+        throw std::runtime_error("Invalid ripple opacity");
+    auto last=css+prefix.size()+builder.position();
+    builder.Finalize();
+#else
     auto format=alpha>0 && alpha<1e-6 ? std::chars_format::scientific : std::chars_format::fixed;
     auto end=std::to_chars(css+prefix.size(),css+sizeof(css)-1,alpha,format);
     if(end.ec!=std::errc{}) throw std::runtime_error("Invalid ripple opacity");
-    *end.ptr=')';
+    auto last=end.ptr;
+#endif
+    *last=')';
     plutovg_color_t color;
-    if(!plutovg_color_parse(&color,css,int(end.ptr-css+1))) throw std::runtime_error("Invalid ripple color");
+    if(!plutovg_color_parse(&color,css,int(last-css+1))) throw std::runtime_error("Invalid ripple color");
     plutovg_canvas_set_color(canvas,&color);
 }
 void ripple(plutovg_canvas_t* canvas,double x,double y,double scale,double time) {

@@ -32,8 +32,9 @@ native="$usr/lib/catcursor"
 test -x "$native/CatCursorStudio"
 test -s "$native/libcatcursor_engine.so"
 test ! -e "$native/web"
-if dpkg-deb -f "$deb" Depends | grep -Eiq 'webkit|javascriptcore'; then
-    echo 'Unexpected browser dependency' >&2
+test -z "$(find "$native" -type f \( -iname '*.js' -o -iname '*.mjs' -o -iname '*.html' -o -iname '*.css' \) -print -quit)"
+if dpkg-deb -f "$deb" Depends | grep -Eiq 'webkit|javascriptcore|quickjs'; then
+    echo 'Unexpected browser or script dependency' >&2
     exit 1
 fi
 for program in catcursor CatCursorStudio; do

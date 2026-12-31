@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export app="${1:-./dist/catcursor}"
 export HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache"
+export XDG_STATE_HOME="$tmp/state"
 export XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
 export GDK_SCALE=${CATCURSOR_TEST_SCALE:-1} LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true NO_AT_BRIDGE=1
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER

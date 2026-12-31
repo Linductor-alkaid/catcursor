@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "audio.h"
 #include "canvas.h"
 #include "clips.h"
 #include "scene.h"
@@ -95,7 +96,7 @@ struct Engine::State {
     std::vector<Area> areas;
     Area viewport{0,0,1920,1080};
     Point origin{}, initialBall{};
-    float dpi=1, volumeTime=0, audioAge=0;
+    float dpi=1, volumeTime=0;
     double sleepRemainder=0;
     int sleepTicks=0;
     void interrupt() { sleepTicks=0; sleepRemainder=0; moving=true; }
@@ -104,12 +105,21 @@ struct Engine::State {
     std::unique_ptr<Rig> rig;
     Canvas canvas;
     Yarn::Snapshot ball{};
-    std::unique_ptr<eui::audio::Player> audio;
-    void play(const Settings& settings, const std::string& file) {
-        if(file.empty() || !settings.sound) return;
-        if(!audio) audio=std::make_unique<eui::audio::Player>();
-        audioAge=0;
-        if(audio->load("assets/audio/"+file+".mp3")) audio->play();
+    using Audio=AudioWorker<eui::audio::Player>;
+    std::unique_ptr<Audio> audio;
+    float audioLife=0;
+    void stopAudio() {
+        if(audioLife>0) audio->submit({});
+        audioLife=0;
+    }
+    void play(std::string file) {
+        if(file.empty()) return;
+        if(!audio) {
+            try { audio=std::make_unique<Audio>(); }
+            catch(const std::system_error&) { return; }
+        }
+        audioLife=30;
+        audio->submit(std::move(file));
     }
     void sync(const Settings& s) {
         if(!rig || (s.scale==scale && s.coat==coat && s.yarn==enabled)) return;
@@ -237,12 +247,16 @@ void Engine::action(int i) {
     state->sync(settings);
     state->rig->action(i);
 }
+void Engine::stopAudio() { state->stopAudio(); }
 void Engine::tick(float dt) {
     if(!(dt>0) || !state->rig) return;
     dt=std::min(dt,.25f);
     auto& s=*state;
     s.sync(settings);
-    if(s.audio && (!settings.sound || ((s.audioAge+=dt)>1.5f && !s.audio->playing()))) s.audio.reset();
+    if(s.audioLife>0) {
+        if(!settings.sound || dt>=s.audioLife) s.stopAudio();
+        else s.audioLife-=dt;
+    }
     s.volumeTime-=dt;
     if(s.volumeTime<=0) scene.volume=-2;
     auto old=scene.pet;
@@ -275,7 +289,7 @@ void Engine::tick(float dt) {
     }
     s.moving=length(old-scene.pet)>.01f || scene.dragging || s.ball.moving || !s.rig->ripples.empty() || scene.flash>0;
     scene.sleepFrame=scene.clip==6 && !s.moving && s.sleepTicks>=10 ? s.sleepTicks%72 : -1;
-    s.play(settings,sound);
+    if(settings.sound) s.play(std::move(sound));
 }
 int Engine::delay() const {
     if(state->moving) return 16;

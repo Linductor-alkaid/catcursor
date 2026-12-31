@@ -53,6 +53,7 @@ public:
     void volume(int percent);
     void busy(bool on);
     void action(int index); // 0 through 10
+    void stopAudio();
     void tick(float elapsedSeconds);
     int delay() const; // recommended milliseconds before next tick
 private:

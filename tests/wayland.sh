@@ -217,6 +217,7 @@ shot stalled
 kill -CONT "$pid"
 unset stalled
 sleep .6
+grep -Eq 'source=wayland .*gap_ms=[1-9][0-9]{3,}\.' "$XDG_STATE_HOME/catcursor/slow-frames.log"
 test "$(grep -c '^button-press-event$' "$HOME/events")" = 2
 test "$(grep -c '^button-release-event$' "$HOME/events")" = 2
 xdotool key ctrl+shift+F8

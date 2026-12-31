@@ -236,9 +236,20 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 </details>
 
+## 卡顿诊断
+
+桌面端和 Studio 在帧间隔或单次处理耗时达到 100 ms 时异步写入 `slow-frames.log`。同样达到 100 ms 的音频操作单独写入 `slow-audio.log`。日志按本地时间记录，首次出现慢操作时创建，单个文件达到 1 MiB 后从头写入。
+
+- Linux 默认目录为 `~/.local/state/catcursor/`，设置了 `XDG_STATE_HOME` 时使用 `$XDG_STATE_HOME/catcursor/`。
+- Windows 目录为 `%LOCALAPPDATA%\CatCursorXi\`。
+- `gap_ms` 是两次更新开始之间的间隔，`work_ms` 是本次处理耗时。若前者大、后者小，请结合上一帧耗时和系统日志判断。主动暂停后恢复跟随会重置计时。
+- `update_ms` 和 `draw_ms` 分别记录更新与绘制阶段。Linux 的 GTK 实际绘制另记为 `gtk-paint`，Studio 将更新和界面构建分开记录。日志不测量合成器最终上屏时间。
+
 ## 开发与回归测试
 
-首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐两份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
+首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。PlutoVG 和 Kairo 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_PLUTOVG` 和 `FETCHCONTENT_SOURCE_DIR_KAIRO`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
+
+[audio.h](src/native/audio.h) 使用 [Kairo v0.7.4](https://github.com/Linductor-alkaid/kairo/tree/v0.7.4) 的独立头文件 `SerialExecutionContext`，按需创建串行工作线程。播放器在该线程初始化、加载、播放和释放。只保留最新的待处理音效，加载完成时跳过已被替换或已等待 250 ms 的请求。连续使用时复用设备，静音、暂停跟随或约 30 秒没有新音效时释放设备。
 
 [clips.cpp](src/native/clips.cpp) 实现 16 个动作的采样，以及猫、犬、巴哥、腊肠犬、仓鼠和兔子的动作变体。[keyframes.cpp](src/native/keyframes.cpp) 定义关键姿态、命中点和各组通道的延时曲线，所有场景共享同一份只读数据。实时播放与 Studio 图鉴共用采样器。图鉴从 [clips.h](src/native/clips.h) 的动作目录读取帧数、时长和循环方式，独立采样和绘制，不覆盖实时快照。
 
@@ -326,6 +337,6 @@ python3 tests/compare-animation.py .cache/animation/js-control/dist dist --pursu
 - **原作**　[Cat Cursor](https://cat-cursor-xi.vercel.app/) · [Bitan Paul / @bitan_builds](https://x.com/bitan_builds)。喜欢小猫，请到原站体验、分享原作链接并支持作者。两个平台的托盘菜单都提供支持原版的入口。
 - **动作和资源来源**　骨骼、动作控制、毛线球和音效改编自[固定版本的原作存档](https://github.com/w1258729725-hub/cat-cursor-windows/tree/e8d32b92fdbdf9a020b9dab3572cd7c4edb4b880/research/site)。完整网页和旧版字体许可保留在 [v0.3.7](https://github.com/sudoevolve/catcursor-personal/tree/v0.3.7)。本地版开放了存档中已有动画但标记为即将推出的五种动物，不代表原站当前发布状态。
 - **字体和图标**　原生版所用的字体、图标字体来自 EUI-NEO，遵循各自上游许可。
-- **原生组件**　[EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9) 和 [PlutoVG](https://github.com/sammycage/plutovg) 各自遵循上游许可。构建所用提交见 [CMakeLists.txt](CMakeLists.txt)。
+- **原生组件**　[EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9)、[PlutoVG](https://github.com/sammycage/plutovg) 和 [Kairo](https://github.com/Linductor-alkaid/kairo) 各自遵循上游许可。构建所用提交见 [CMakeLists.txt](CMakeLists.txt)。
 
 **本项目仅供个人学习，未确认原作素材的再发布授权。** [个人学习许可](LICENSE) 仅覆盖本仓库有权授权的原创部分，不授予原版网页、角色、美术、音效等素材的再分发权。请勿打包传播、售卖或用于商业产品。

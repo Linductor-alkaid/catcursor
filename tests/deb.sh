@@ -28,6 +28,7 @@ desktop-file-validate "$usr/share/applications/io.github.catcursor.Desktop.deskt
 test -x "$usr/share/gnome-shell/extensions/catcursor@local/app/catcursor"
 test -s "$usr/share/icons/CatCursor/cursors/left_ptr"
 test -s "$usr/share/doc/catcursor/EUI-NEO-LICENSE.txt"
+test -s "$usr/share/doc/catcursor/Kairo-LICENSE.txt"
 native="$usr/lib/catcursor"
 test -x "$native/CatCursorStudio"
 test -s "$native/libcatcursor_engine.so"

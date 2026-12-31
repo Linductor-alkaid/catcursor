@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "diagnostics.h"
 #include <functional>
 #include <cmath>
 #include <sys/socket.h>
@@ -83,6 +84,7 @@ LayerImage petImage,yarnImage;
 cat::Point dot;
 bool showDot;
 gboolean paint(GtkWidget* widget,cairo_t* cr,gpointer) {
+    cat::FrameTimer timer("gtk-paint");
     cairo_save(cr);
     cairo_set_operator(cr,CAIRO_OPERATOR_CLEAR);
     cairo_paint(cr);
@@ -101,15 +103,18 @@ gboolean paint(GtkWidget* widget,cairo_t* cr,gpointer) {
         cairo_stroke(cr);
     }
     cairo_restore(cr);
+    timer.finish(scene.clip);
     return TRUE;
 }
 void render() {
     auto now=g_get_monotonic_time();
     if (!scene.revision || (!input.dirty && now<nextFrame)) return;
+    cat::FrameTimer timer(gnome?"wayland":"x11",previousTime ? (now-previousTime)/1000. : 0);
     input.dirty=false;
     engine.tick(previousTime ? float(now-previousTime)/1000000 : .016f);
     previousTime=now;
     nextFrame=now+1000*engine.delay();
+    timer.afterUpdate();
     try {
         petImage.update(&renderer.pet(engine),scene.pet);
         yarnImage.update(input.placed && prefs.yarn ? &renderer.yarn(engine):nullptr,scene.ball);
@@ -125,12 +130,14 @@ void render() {
         showDot=input.aim;
     }
     desktop::updateShape();
+    timer.finish(scene.clip);
 }
 void refresh() {
     if(!layer || testing) return;
     bool show=!paused && !studioActive;
     if(show!=shown) {
         shown=show;
+        if(!show) engine.stopAudio();
         gtk_widget_set_visible(layer,show);
         if(show) {
             previousTime=0;

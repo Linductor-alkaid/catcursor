@@ -1,5 +1,6 @@
 #include "eui_neo.h"
 #include "engine.h"
+#include "diagnostics.h"
 
 #include <algorithm>
 #include <chrono>
@@ -161,6 +162,7 @@ struct Studio {
     int selected = -1, moving = -1;
     bool holdingFile=false;
     Clock::time_point pressTime{};
+    Clock::time_point lastTick{};
     string draft;
 
     Studio() { syncSettings(); }
@@ -198,6 +200,8 @@ struct Studio {
         return {std::clamp(p.x, 53.f, width-53), std::clamp(p.y, 128.f, height-159)};
     }
     void select(Page view) {
+        lastTick={};
+        if(view!=Play) engine.stopAudio();
         if (engine.scene.dragging) engine.button(engine.scene.pointer, 0, false);
         stopMoving();
         if (view!=Play) hidePlayCursor(false);
@@ -218,6 +222,10 @@ struct Studio {
     }
     void step(int delta) { seek(current(sprite().frames) + delta); }
     void tick(float dt) {
+        auto now=Clock::now();
+        cat::FrameTimer timer("studio-tick",lastTick==Clock::time_point{} ? 0 :
+            std::chrono::duration<double,std::milli>(now-lastTick).count());
+        lastTick=page==Play ? now : Clock::time_point{};
         dt = std::clamp(dt, 0.f, .1f);
         if ((sync += dt) >= .6f) {
             syncSettings();
@@ -225,6 +233,8 @@ struct Studio {
         }
         if (page == Play) engine.tick(dt);
         else if (!paused) phase = std::fmod(phase + dt*speeds[speed]/sprite().duration, 1.f);
+        timer.afterUpdate();
+        timer.finish(page==Play ? engine.scene.clip : clip);
     }
     void action(int i) {
         volumeOpen = i == 7;
@@ -736,6 +746,7 @@ const DslAppConfig& dslAppConfig() { return studioConfig(); }
 
 void compose(eui::Ui& ui, const eui::Screen& screen) {
     if (!studio || screen.width<1 || screen.height<1) return;
+    cat::FrameTimer timer("studio-compose");
 #ifdef __linux__
     channel.handle();
 #endif
@@ -758,6 +769,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     else canvas.sheet();
     canvas.header();
     if (s.panel!=Studio::Closed && s.selected>=0) canvas.fileDialog();
+    timer.finish(s.page==Play ? s.engine.scene.clip : s.clip);
 }
 
 } // namespace app

@@ -52,6 +52,12 @@ set_property(GLOBAL PROPERTY EUI_NEO_APP_ICON_RESOURCE "")
 set(native src/native)
 
 include(FetchContent)
+# Kairo v0.7.4. SerialExecutionContext is self-contained. Import just the
+# header so the app needs neither a global executor nor GPU backends.
+FetchContent_Declare(kairo GIT_REPOSITORY https://github.com/Linductor-alkaid/kairo.git
+    GIT_TAG 10e870bcb94b109a1a1f32eab8ef0d3d9f01055b GIT_SUBMODULES "" SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(kairo)
+find_package(Threads REQUIRED)
 FetchContent_Declare(plutovg GIT_REPOSITORY https://github.com/sammycage/plutovg.git
     GIT_TAG e37550c3e921957a62b369d9315897c5695ab050 SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(plutovg)
@@ -71,6 +77,7 @@ set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/controll
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
     ${native}/small_pet.cpp ${native}/dog.cpp ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp ${native}/yarn_physics.cpp)
 add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp
+    ${native}/diagnostics.cpp
     ${animation_sources} ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
 # Match the separate binary64 multiply/add operations in the reference rig.
 if(MSVC)
@@ -78,8 +85,8 @@ if(MSVC)
 else()
     set_source_files_properties(${animation_sources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
-target_include_directories(cat_engine PUBLIC ${native})
-target_link_libraries(cat_engine PRIVATE eui::neo plutovg eui_zlib)
+target_include_directories(cat_engine PUBLIC ${native} PRIVATE "${kairo_SOURCE_DIR}/include")
+target_link_libraries(cat_engine PRIVATE eui::neo plutovg eui_zlib Threads::Threads)
 if(engine_type STREQUAL "SHARED")
     # libstdc++ 10 ships <charconv> but lacks floating-point to_chars.
     include(CheckCXXSourceCompiles)
@@ -134,7 +141,6 @@ if(WIN32)
     add_executable(tray_test tests/tray.cpp ${tray_sources})
     target_link_libraries(tray_test PRIVATE cat_engine gdiplus shlwapi dwmapi shcore)
 else()
-    find_package(Threads REQUIRED)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LINUX_DESKTOP REQUIRED IMPORTED_TARGET gtk+-3.0 ayatana-appindicator3-0.1
         xi xfixes x11 libpulse-mainloop-glib)
@@ -159,6 +165,12 @@ endif()
 add_executable(motion_test tests/motion.cpp)
 target_link_libraries(motion_test PRIVATE cat_engine)
 add_test(NAME motion COMMAND motion_test)
+add_executable(audio_test tests/audio.cpp)
+target_include_directories(audio_test PRIVATE "${kairo_SOURCE_DIR}/include")
+target_link_libraries(audio_test PRIVATE cat_engine Threads::Threads)
+add_test(NAME audio COMMAND audio_test)
+set_tests_properties(audio PROPERTIES TIMEOUT 10 ENVIRONMENT
+    "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/audio-test;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/audio-test")
 add_executable(cat_test tests/native.cpp)
 target_link_libraries(cat_test PRIVATE cat_engine)
 add_test(NAME engine COMMAND cat_test)
@@ -167,6 +179,7 @@ install(TARGETS CatCursor CatCursorStudio RUNTIME DESTINATION .)
 install(FILES LICENSE packaging/README.md DESTINATION .)
 install(FILES "${EUI_NEO_DIR}/LICENSE" DESTINATION . RENAME EUI-NEO-LICENSE.txt)
 install(FILES "${plutovg_SOURCE_DIR}/LICENSE" DESTINATION . RENAME PlutoVG-LICENSE.txt)
+install(FILES "${kairo_SOURCE_DIR}/LICENSE" DESTINATION . RENAME Kairo-LICENSE.txt)
 install(FILES "${EUI_NEO_DIR}/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"
     "${EUI_NEO_DIR}/assets/Font Awesome 7 Free-Solid-900.otf" DESTINATION assets)
 install(DIRECTORY assets/ DESTINATION assets FILES_MATCHING PATTERN "*.png" PATTERN "*.mp3")

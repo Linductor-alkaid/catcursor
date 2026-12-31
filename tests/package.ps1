@@ -30,11 +30,11 @@ try {
         }
     } finally { $reader.Dispose() }
     $files = @(Get-ChildItem -LiteralPath $temp -Recurse -File)
-    if ($files.Count -ne 68 -or $names.Count -ne 67) { throw 'Unexpected package size' }
+    if ($files.Count -ne 69 -or $names.Count -ne 68) { throw 'Unexpected package size' }
     foreach ($file in $files) {
         $name = $file.FullName.Substring($temp.Length + 1)
         if ($name -eq 'Uninstall.exe') { continue }
-        if (!$names.Remove($name) -or $name -notmatch '^(CatCursor(Studio)?\.exe|LICENSE|README\.md|(PlutoVG|EUI-NEO)-LICENSE\.txt|assets\\(audio\\\w+\.mp3|\w+\\(actions|badge)\.png|cat\.png|[^\\]+\.(ttf|otf)))$') {
+        if (!$names.Remove($name) -or $name -notmatch '^(CatCursor(Studio)?\.exe|LICENSE|README\.md|(PlutoVG|EUI-NEO|Kairo)-LICENSE\.txt|assets\\(audio\\\w+\.mp3|\w+\\(actions|badge)\.png|cat\.png|[^\\]+\.(ttf|otf)))$') {
             throw "Unexpected package entry $name"
         }
         $expected = (Get-FileHash -LiteralPath (Join-Path $dist $name)).Hash
@@ -42,7 +42,7 @@ try {
             throw "Incorrect package entry $name"
         }
     }
-    Write-Output 'Verified 67 files, portable archive, setup extraction and uninstall list'
+    Write-Output 'Verified 68 files, portable archive, setup extraction and uninstall list'
     if ($RunDesktop) {
         $env:LOCALAPPDATA = Join-Path $temp 'profile'
         & (Join-Path $PSScriptRoot 'windows.ps1') -AppDirectory $temp

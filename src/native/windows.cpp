@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "desktop.h"
+#include "diagnostics.h"
 #include "win_pointer.h"
 #include <windowsx.h>
 #include <shellapi.h>
@@ -639,6 +640,7 @@ struct Desktop {
         }
     }
     void suspend() {
+        engine.stopAudio();
         if (engine.scene.dragging) engine.button(mouse(),0,false);
         active=false;
         ResetEvent(events[6]);
@@ -762,6 +764,7 @@ struct Desktop {
             if (redraw) next=std::min(next,previousTick+16ms);
             if (!active) redraw=false;
             if (active && now>=next) {
+                FrameTimer timer("windows",std::chrono::duration<double,std::milli>(now-previousTick).count());
                 redraw=false;
                 Point p=mouse();
                 if (benchmark) {
@@ -780,7 +783,9 @@ struct Desktop {
                 }
                 if (level.has_value()) { engine.volume(*level); level.reset(); }
                 engine.tick(std::chrono::duration<float>(now-previousTick).count());
+                timer.afterUpdate();
                 draw(p);
+                timer.finish(engine.scene.clip);
                 if(benchmark) {
                     if(now>=start+1s && now<start+6s) ++motionFrames;
                     if(now>=start+17s && now<start+22s && engine.scene.clip==6) ++sleepFrames;

@@ -43,29 +43,31 @@ Geometry::Geometry() {
     }
 }
 
-// See solvePose in rig.js for the packed input and output order. The output
-// contains just the landmarks needed for markings, effects and the bone view.
-void Geometry::solve(double* data,bool debug) {
-    Input in{data,poseSize};
+// The solver and all paint passes use a single snapshot of the animation
+// channels. Species adjustments must not leak back into the live controller.
+void Geometry::solve(const double* shape,double* data,bool debug) {
+    using namespace motion;
     auto& p=pose;
-    p.root=in.vec(); p.rotation={in.read(),in.read(),in.read()};
-    p.squash=in.read(); p.pivot=in.read();
-    p.pelvis=in.vec(); p.pelvisRoll=in.read(); p.chest=in.vec(); p.chestRoll=in.read();
-    p.head=in.vec(); p.look={in.read(),in.read(),in.read()};
-    for(auto& paw:p.paws) paw={in.vec(),in.read()};
-    p.tail={in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read()};
-    for(auto& ear:p.ears) ear={in.read(),in.read()};
-    double expression=in.read(),mouth=in.read(),meow=in.read();
+    auto vec=[&](int i) { return Vec3{frame[i],frame[i+1],frame[i+2]}; };
+    p.root=vec(RootX); p.rotation={frame[Yaw],frame[Pitch],frame[Roll]};
+    p.squash=frame[Squash]; p.pivot=frame[Pivot];
+    p.pelvis=vec(PelvisX); p.pelvisRoll=frame[PelvisRoll];
+    p.chest=vec(ChestX); p.chestRoll=frame[ChestRoll];
+    p.head=vec(HeadX); p.look={frame[HeadYaw],frame[HeadPitch],frame[HeadRoll]};
+    for(int i=0;i<4;++i) p.paws[i]={vec(FL+4*i),frame[FL+4*i+3]};
+    p.tail={frame[Lift],frame[Side],frame[CurlUp],frame[CurlSide],frame[Wave],frame[TailPhase],frame[Ground]};
+    p.ears[0]={frame[LeftPitch],frame[LeftSplay]}; p.ears[1]={frame[RightPitch],frame[RightSplay]};
+    Input in{shape,anatomySize};
     anatomy={in.vec(),in.vec(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),
              in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),
              in.read(),in.read(),in.read()!=0};
     auto species=SmallPet::Kind(in.kind(SmallPet::Rabbit));
     auto breed=Dog::Breed(in.kind(Dog::Dachshund));
-    pet.prepare(species,expression,p);
-    dog.prepare(breed,p,anatomy,mouth,meow);
+    pet.prepare(species,p,frame[Open],frame[Spinner],frame[SpinPhase]);
+    dog.prepare(breed,p,anatomy,frame[Mouth],frame[Meow]);
     auto& sk=skeleton;
     sk.solve(p,anatomy);
-    static_assert(poseSize>=28+9+4*12+(Skeleton::segments+1)*3);
+    static_assert(landmarkSize>=28+9+4*12+(Skeleton::segments+1)*3);
     auto put=[&](Vec3 v){ *data++=v.x; *data++=v.y; *data++=v.z; };
     put(sk.pelvis); put(sk.chest); put(sk.head); put(sk.rotation.apply({0,0,1})); *data++=sk.headAxes.z.x;
     put(sk.legs[0].foot); put(sk.legs[1].foot);

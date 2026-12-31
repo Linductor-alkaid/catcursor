@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 namespace cat {
 namespace {
@@ -47,12 +50,38 @@ Paths Geometry::zq(const float* src, double level, int passes, GridBox box) {
     // Directed marching squares. Each grid point owns a horizontal and a
     // vertical edge. Preserve the original winding, including the two saddles.
     if (box.x0 >= box.x1 || box.y0 >= box.y1) return {};
+    // Only cells crossing the level can contribute edges. Track each row's
+    // active span so path extraction need not scan the full field again.
+    edgeRows.assign(box.y1-box.y0+1, {box.x1+1,box.x0-1});
     for (int y = box.y0; y <= box.y1; ++y)
         std::fill_n(tq + 2*(y*FA + box.x0), 2*(box.x1 - box.x0 + 1), -1);
+    // Round the cutoff upward to preserve float < double even for levels
+    // such as 3.1 which are not exactly representable in the field.
+    float cutoff = float(level);
+    if (cutoff < level) cutoff = std::nextafter(cutoff, INFINITY);
     for (int y = box.y0; y < box.y1; ++y) {
+        int first = box.x1+1, last = box.x0-1;
         for (int i = y*FA + box.x0, end = y*FA + box.x1; i < end; ++i) {
-            const int bits = (src[i] < level ? 1 : 0) | (src[i+1] < level ? 2 : 0) |
-                (src[i+FA+1] < level ? 4 : 0) | (src[i+FA] < level ? 8 : 0);
+#if defined(__SSE2__) || defined(_M_X64)
+            // Eight uniform samples on both rows rule out seven cells. Keep
+            // the last column as the first sample of the following block.
+            if (end-i >= 7) {
+                const auto mask = [&](int k) {
+                    return _mm_cmplt_ps(_mm_loadu_ps(src+k),_mm_set1_ps(cutoff));
+                };
+                const auto a = mask(i), b = mask(i+4), c = mask(i+FA), d = mask(i+FA+4);
+                if (!_mm_movemask_ps(_mm_or_ps(_mm_or_ps(a,b),_mm_or_ps(c,d))) ||
+                    _mm_movemask_ps(_mm_and_ps(_mm_and_ps(a,b),_mm_and_ps(c,d))) == 15) {
+                    i += 6;
+                    continue;
+                }
+            }
+#endif
+            const int bits = (src[i] < cutoff ? 1 : 0) | (src[i+1] < cutoff ? 2 : 0) |
+                (src[i+FA+1] < cutoff ? 4 : 0) | (src[i+FA] < cutoff ? 8 : 0);
+            if (!bits || bits == 15) continue;
+            first = std::min(first, i-y*FA);
+            last = i-y*FA+1;
             const int top = 2*i, right = top+3, bottom = 2*(i+FA), left = top+1;
             switch (bits) {
             case 1: tq[left] = top; break;
@@ -71,11 +100,16 @@ Paths Geometry::zq(const float* src, double level, int passes, GridBox box) {
             case 14: tq[top] = left; break;
             }
         }
+        auto& row = edgeRows[y-box.y0];
+        row.first = std::min(row.first, first);
+        row.last = std::max(row.last, last);
+        edgeRows[y-box.y0+1] = {first,last};
     }
     Paths result;
     Path temp;
     for (int y = box.y0; y <= box.y1; ++y)
-    for (int first = 2*(y*FA + box.x0), end = 2*(y*FA + box.x1+1); first < end; ++first) {
+    for (int first = 2*(y*FA + edgeRows[y-box.y0].first), end = 2*(y*FA + edgeRows[y-box.y0].last+1);
+         first < end; ++first) {
         if (tq[first] < 0) continue;
         Path path;
         for (int edge = first; edge >= 0 && tq[edge] >= 0; edge = std::exchange(tq[edge], -1)) {

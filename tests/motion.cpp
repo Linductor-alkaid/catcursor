@@ -1,7 +1,6 @@
 // Small deterministic checks for the native motion math, without a JS scene.
-#include "motion.h"
-#include "dog.h"
-#include "small_pet.h"
+#include "gait.h"
+#include "geometry.h"
 #include "yarn.h"
 #include <cmath>
 #include <stdexcept>
@@ -102,15 +101,23 @@ static void smallPets() {
     using cat::SmallPet;
     cat::Pose pose{};
     SmallPet pet{};
-    pet.prepare(SmallPet::Rabbit,1,pose);
+    double open=.4;
+    pose.tail.wave=1; pose.tail.phase=.3;
+    pet.prepare(SmallPet::Rabbit,pose,open,0,0);
+    CHECK(std::abs(open-.04)<1e-12 && std::abs(pet.nose-std::sin(.3))<1e-12);
+    CHECK(pose.pelvis.y==3.5 && pose.tail.wave==0 && pose.tail.ground==0);
     CHECK(pet.count(false)==8 && pet.count(true)==13);
     const auto bent=pet.coarse[0][0].center;
     const auto relaxed=pet.tips[0];
     CHECK(relaxed.z!=bent.z);
     // Landmarks use the preceding flexion; the silhouette uses this frame's.
-    pet.prepare(SmallPet::Rabbit,0,pose);
+    pose={};
+    pet.prepare(SmallPet::Rabbit,pose,open,0,0);
     CHECK(pet.tips[0].z==bent.z && pet.coarse[0][0].center.z==relaxed.z);
-    pet.prepare(SmallPet::Hamster,1,pose);
+    pose={}; pose.paws[2].position.y=12; pose.paws[3].position.y=-2;
+    pet.prepare(SmallPet::Hamster,pose,open,1,.25);
+    CHECK(pose.paws[2].position.y==6 && pose.paws[3].position.y==-2);
+    CHECK(pose.pelvis.y==11.5 && pose.tail.curlUp==.6);
     CHECK(pet.count(true)==3 && pet.cheek.x==17.5 && pet.radii.z==13);
     CHECK(pet.tips[0].x==-pet.tips[1].x && pet.tips[0].x==pet.coarse[0][0].center.x);
 }
@@ -169,6 +176,73 @@ static void pursuit() {
     CHECK(other.retreat>0 && !other.chasing && controller.retreat==0);
 }
 
+static void contours() {
+    cat::Geometry g;
+    g.FA=34; g.pA=10;
+    g.edges.resize(2*g.FA*g.pA);
+    g.tq=g.edges.data();
+    // 3.1f lies just below the double cutoff. A rounded-down comparison
+    // would lose both islands. Compare the wide scan with two scalar crops.
+    std::vector<float> field(g.FA*g.pA,4.f);
+    for(int y=2;y<=6;++y) for(int x:{7,8,9,28,29,30}) field[y*g.FA+x]=3.1f;
+    auto wide=g.zq(field.data(),3.1,1,{0,0,33,9});
+    auto left=g.zq(field.data(),3.1,1,{6,1,10,7});
+    auto right=g.zq(field.data(),3.1,1,{27,1,31,7});
+    CHECK(wide.size()==2 && left.size()==1 && right.size()==1);
+    CHECK(wide[0]==left[0] && wide[1]==right[0]);
+    CHECK(g.zq(field.data(),3.1f,1,{0,0,33,9}).empty());
+}
+
+static void gait() {
+    Frame cat{},rabbit{};
+    Gait::sample(cat,Gait::Cat,false,0);
+    Gait::sample(rabbit,Gait::Rabbit,false,0);
+    CHECK(cat[BL+1]==0 && cat[BL+2]==-17+40*.62/2 && cat[FL+1]>0);
+    CHECK(rabbit[BL+1]==0 && rabbit[BL+2]==-17+40*.44/2 && rabbit[FL+1]!=cat[FL+1]);
+    Gait g{};
+    Gait::Input move{0,0,0,0,100,0,1,true,false,false,false};
+    CHECK(g.advance(move,.05,Gait::Cat,4)==.13 && g.mode==Gait::Walk);
+    move.vz=700;
+    CHECK(g.advance(move,.05,Gait::Cat,4)==.11 && g.mode==Gait::Run);
+    CHECK(g.strideScale>1 && g.phase>=0 && g.phase<1);
+    move.grabbing=true;
+    CHECK(g.advance(move,.05,Gait::Cat,4)==.11 && g.mode==Gait::Walk);
+    move.vz=0;
+    for(int i=0;i<10;++i) g.advance(move,.05,Gait::Cat,4);
+    CHECK(g.mode==Gait::Idle && g.idleTime>0);
+    g.stop(true);
+    CHECK(!g.idleTime);
+
+    // Moving the root leaves the paws planted. Equal distances must schedule
+    // the left paw first on each axle, with the other two still on the ground.
+    Gait feet{};
+    Follow follow{};
+    Gait::Contact contact{};
+    contact.grounded=true;
+    feet.movement.depth=1;
+    Frame p{};
+    feet.place(p,.02,follow,contact,0);
+    feet.movement.x=5;
+    feet.place(p,.02,follow,contact,0);
+    CHECK(p[FL]==-5 && p[FR]==-5);
+    CHECK(feet.feet[0].step.duration && !feet.feet[1].step.duration);
+    CHECK(feet.feet[2].step.duration && !feet.feet[3].step.duration);
+    p={}; feet.place(p,.02,follow,contact,0);
+    CHECK(p[FL+1]>0 && !p[FR+1]);
+    feet.translate(7,-8);
+    CHECK(feet.feet[0].step.from.x==7 && feet.feet[0].step.to.x==12 && feet.feet[1].position.z==-8);
+    feet.movement.x+=7; feet.movement.z-=8;
+    contact.mask=3; contact.grip=1; contact.x=100; contact.z=-8;
+    p={};
+    auto grip=feet.place(p,.02,follow,contact,0);
+    CHECK(grip.x==38 && grip.z==-8 && !feet.feet[0].step.duration && !feet.feet[1].down);
+    CHECK(p[ChestX]==26*.15*2 && p[ChestZ]==0);
+    contact.mask=1; contact.phase=contact.hit=.4; contact.leftZ=-1.8;
+    follow.hitting=true;
+    p={}; feet.place(p,.02,follow,contact,0);
+    CHECK(p[ChestX]==26*.25 && !feet.feet[0].down && feet.feet[1].down);
+}
+
 int main() {
     curves();
     symmetry();
@@ -177,4 +251,6 @@ int main() {
     smallPets();
     dogs();
     pursuit();
+    gait();
+    contours();
 }

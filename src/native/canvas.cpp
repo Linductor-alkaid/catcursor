@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "motion_bridge.h"
 #include "yarn.h"
 #include "geometry.h"
 #include "engine.h"
@@ -161,11 +162,13 @@ struct Canvas::State {
             switch(magic&15) {
             case 0: g.samples(number(0)!=0); break;
             case 1:
-                if(argc!=2) throw std::runtime_error("Missing pose");
-                g.solve(buffer<double>(ctx,argv[0],Geometry::poseSize),number(1)!=0);
+                if(argc!=4) throw std::runtime_error("Missing pose");
+                g.frame=MotionBridge::readPose(ctx,argv[0]);
+                g.solve(buffer<double>(ctx,argv[1],Geometry::anatomySize),
+                        buffer<double>(ctx,argv[2],Geometry::landmarkSize),number(3)!=0);
                 break;
             case 2: g.paintDog(canvas,{index(0),index(1),index(2),index(3),index(4),index(5),index(6)}); break;
-            case 3: g.shadow(canvas,number(0),number(1),number(2),number(3),index(4)!=0); break;
+            case 3: g.shadow(canvas,g.frame[motion::Shadow],g.frame[motion::Scale],g.pose.root.x,g.pose.root.z,index(0)!=0); break;
             case 4:
                 g.tipLX=number(1); g.tipLY=number(2); g.tipRX=number(3); g.tipRY=number(4);
                 g.project(number(0));
@@ -176,7 +179,7 @@ struct Canvas::State {
                 break;
             case 7:
                 plutovg_canvas_set_color(canvas,&state->colors.back().fill);
-                g.stripes(canvas,number(0)!=0,number(1));
+                g.stripes(canvas,number(0)!=0,g.frame[motion::Spinner]);
                 break;
             case 10: g.paintSmallPet(canvas,index(0),index(1),index(2)); break;
             case 9:

@@ -38,9 +38,35 @@ void rabbitEar(SmallPet::Ear& out,int side,EarPose ear,double tip,int steps) {
     }
 }
 } // namespace
-void SmallPet::prepare(Kind species,double channel,const Pose& p) {
+void SmallPet::prepare(Kind species,Pose& p,double& open,double spinner,double phase) {
     kind=species;
     if(kind==Other) return;
+    const bool hamster=kind==Hamster;
+    auto& pelvis=p.pelvis;
+    auto& chest=p.chest;
+    auto& head=p.head;
+    const Vec3 delta=sub(head,chest);
+    const double rise=chest.y-pelvis.y;
+    pelvis.y=hamster?11.5+.36*pelvis.y:3.5+.74*pelvis.y;
+    chest.y=hamster?pelvis.y-1+.62*rise:pelvis.y-2+.86*rise;
+    pelvis.z*=hamster?.55:.72;
+    chest.z*=hamster?.55:.74;
+    head.x=chest.x+(hamster?.75:.85)*delta.x;
+    head.y=chest.y+(hamster?.62:.76)*delta.y;
+    head.z=chest.z+(hamster?.6:.66)*delta.z+(hamster?4:2.5);
+    const auto& left=p.paws[0].position;
+    const auto& right=p.paws[1].position;
+    const double reach=smooth(min(left.y,right.y),hamster?0:8,34)*smooth(min(left.z,right.z),28,38);
+    chest.y+=(hamster?11:7)*reach; chest.z+=(hamster?4:5)*reach;
+    head.y+=(hamster?11:7)*reach; head.z+=(hamster?3:4)*reach;
+    open=open<.42?.1*open:lerp(.042,max(open,.6),smooth(open,.42,.5));
+
+    // Small pets reuse tail channels for the nose, cheeks and ear tips.
+    auto& tail=p.tail;
+    nose=sin(tail.phase);
+    const double ground=clamp(tail.ground,0.,1.);
+    constexpr double deg=pi/180;
+
     if(kind==Rabbit) {
         // The archived controller reads landmarks before updating the skull
         // callback. Only the rabbit's tip uses the preceding draw's flexion.
@@ -48,9 +74,17 @@ void SmallPet::prepare(Kind species,double channel,const Pose& p) {
             rabbitEar(coarse[i],i?-1:1,p.ears[i],flex,7);
             tips[i]=coarse[i][0].center;
         }
-        flex=channel;
+        flex=clamp(tail.wave,-1.6,2.2);
+        const double upright=smooth(rise,8,18);
+        const double length=max(4.,std::hypot(chest.x-pelvis.x,chest.z-pelvis.z));
+        const double angle=clamp(std::atan2(chest.y-pelvis.y,length),-.6,.5)*(1-upright);
+        tail={lerp(180,lerp(-42-22*angle,12,upright),ground)*deg,0,0,0,0,0,0};
         cheek={12,-8,8}; radii={9,8.5,9.5};
     } else {
+        for(int i=2;i<4;++i) if(p.paws[i].position.y>0) p.paws[i].position.y*=.5;
+        const double channel=clamp(max(tail.wave,spinner*(.72+.28*sin(phase*tau))),0.,1.);
+        tail={lerp(180,lerp(-40,35,smooth(rise,4,16)),ground)*deg,
+              .4*clamp(tail.side,-.6,.6),.6,0,0,0,tail.ground};
         cheek={15+2.5*channel,-8.5,6}; radii={12+3.4*channel,10+2.6*channel,11+2*channel};
     }
     for(int i=0;i<2;++i) {

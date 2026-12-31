@@ -86,10 +86,9 @@ struct Contour {
         plutovg_canvas_stroke(canvas);
     }
 };
-// The first ten entries are animated; the remaining style values are cached
-// once per coat in drawFace. Dog muzzles are part of the breed's paint pass.
+// Dimensions and colors are immutable per coat. Animated channels come
+// from the same native frame that supplied the skeleton.
 enum FaceChannel {
-    Open, LookX, LookY, Happy, Dizzy, EyePhase, MouthOpen, SpinAlpha, SpinPhase, NoseMotion,
     EyeAz, EyeEl, EyeRadius, EyeWidth, SpinEl, SpinRadius, SpokeLength, SpokeWidth,
     EyeColor, LidColor, PupilColor, MouthColor, NoseColor, Muzzle, SpinFrom, SpinTo=SpinFrom+3
 };
@@ -101,11 +100,11 @@ struct Face {
     double alpha,minimum;
     bool hi;
     void eyes() const {
-        double open=std::clamp(data[Open],0.,1.25),happy=unit(data[Happy]),dizzy=unit(data[Dizzy]);
+        double open=std::clamp(geo.frame[motion::Open],0.,1.25),happy=unit(geo.frame[motion::Happy]),dizzy=unit(geo.frame[motion::Dizzy]);
         double lid=std::max(happy,1-smooth(open,.3,.55));
         int ink=int(data[dizzy>.5 || lid>.5 ? LidColor : EyeColor]);
         for(int side:{1,-1}) {
-            Decal eye(geo,side*data[EyeAz]+std::clamp(data[LookX],-1.,1.)*.09,data[EyeEl]+std::clamp(data[LookY],-1.,1.)*.09);
+            Decal eye(geo,side*data[EyeAz]+std::clamp(geo.frame[motion::LookX],-1.,1.)*.09,data[EyeEl]+std::clamp(geo.frame[motion::LookY],-1.,1.)*.09);
             double fade=smooth(eye(0,0).facing,.08,.26);
             if(fade<=0) continue;
             plutovg_canvas_set_opacity(canvas,float(alpha*fade));
@@ -113,7 +112,7 @@ struct Face {
             if(dizzy>.5) {
                 int n=hi?44:30;
                 for(int i=0;i<=n;++i) {
-                    double u=double(i)/n,a=u*tau*2.15+data[EyePhase]*side,r=(data[EyeRadius]+.5)*(.06+.94*u);
+                    double u=double(i)/n,a=u*tau*2.15+geo.frame[motion::EyePhase]*side,r=(data[EyeRadius]+.5)*(.06+.94*u);
                     path.append(eye(std::cos(a)*r*side,std::sin(a)*r));
                 }
                 path.stroke(canvas,ink,false,data[EyeWidth]*.92,minimum);
@@ -137,7 +136,7 @@ struct Face {
         }
     }
     void muzzle() const {
-        double open=std::clamp(data[MouthOpen],0.,1.15),nose=data[NoseMotion];
+        double open=std::clamp(geo.frame[motion::Mouth],0.,1.15),nose=geo.pet.nose;
         int kind=int(data[Muzzle]);
         if(kind==0 || (kind==1 && open<=.03)) return;
         bool cat=kind==1,hamster=kind==2;
@@ -184,12 +183,12 @@ struct Face {
     }
     void spinner() const {
         auto z=geo.skeleton.headAxes.z;
-        double opacity=unit(data[SpinAlpha])*smooth(z.y*Geometry::B+z.z*Geometry::VA,-.5,-.15);
+        double opacity=unit(geo.frame[motion::Spinner])*smooth(z.y*Geometry::B+z.z*Geometry::VA,-.5,-.15);
         if(opacity<=.01) return;
         Decal wheel(geo,0,data[SpinEl],5);
         double r=data[SpinRadius],length=(data[SpokeLength]-data[SpokeWidth])/2,width=data[SpokeWidth]/2;
         auto cycle=[](double x){ return std::fmod(std::fmod(x,1.)+1,1.); };
-        double phase=cycle(data[SpinPhase]);
+        double phase=cycle(geo.frame[motion::SpinPhase]);
         for(int i=0;i<8;++i) {
             double a=i/8.*tau,s=std::sin(a),c=std::cos(a);
             auto spoke=[&](double x,double y){ return wheel(-(s*x)-c*y,c*x-s*y); };

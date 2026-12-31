@@ -91,7 +91,7 @@ foreach(script rig scene)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
     CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
-set(animation_sources ${native}/motion.cpp ${native}/motion_bridge.cpp
+set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/motion_bridge.cpp
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
     ${native}/small_pet.cpp ${native}/dog.cpp ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp ${native}/yarn_physics.cpp)
 add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp

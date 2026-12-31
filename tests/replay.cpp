@@ -11,7 +11,7 @@ using Clock=std::chrono::steady_clock;
 
 struct Replay {
     bool compare=false, bench=false, allClips=false, largeGallery=false;
-    bool pursuit=false;
+    bool pursuit=false, gait=false;
     int frames=0, coat=0;
     struct Timing {
         int count=0;
@@ -155,6 +155,23 @@ struct Replay {
                 tick(i,false,intervals[i%std::size(intervals)]);
             }
         }
+        if(!bench && gait) {
+            // Keep the controller alive while changing both stride profile and
+            // world scale. Alternate slow tracking, sprint, braking and contact.
+            e.reset({240,400}); e.recall({940,500},false);
+            for(int i=0;i<224;++i) {
+                if(i==23 || i==118) e.settings.scale=i==23?150:75;
+                if(i==45 || i==144) e.settings.coat=i==45?(coat==6?0:6):coat;
+                if(i==64 || i==154) e.action(3);
+                if(i==80) e.action(1);
+                if(i==128) e.action(2);
+                if(i<48) e.move({240+1.75f*i,400});
+                else if(i<88) e.move({324+20.f*(i-48),400+2.f*(i-48)});
+                else if(i<124) e.move({1124,480});
+                else if(i<172) e.move({1124-17.f*(i-124),480-3.f*(i-124)});
+                tick(i,false,1.f/60);
+            }
+        }
     }
     void largePreviews() {
         // Start with a fresh rig so landmarks do not depend on the last
@@ -199,6 +216,7 @@ int main(int argc,char** argv) try {
         for(int i=2;i<argc;++i) {
             std::string option=argv[i];
             if(option=="--pursuit") replay.pursuit=true;
+            else if(option=="--gait") replay.gait=true;
             else if(option=="--all-clips") replay.allClips=true;
             else if(option=="--large-gallery") replay.largeGallery=true;
             else throw std::runtime_error("unknown option: "+option);

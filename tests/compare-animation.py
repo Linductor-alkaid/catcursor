@@ -17,6 +17,7 @@ parser.add_argument('--rounds', type=int, default=5)
 parser.add_argument('--all-clips', action='store_true', help='compare every frame in each gallery direction')
 parser.add_argument('--large-gallery', action='store_true', help='also sample each direction at 640x640')
 parser.add_argument('--pursuit', action='store_true', help='also compare variable-step pursuit and abrupt reversals')
+parser.add_argument('--gait', action='store_true', help='also compare live coat and scale changes during gait transitions')
 parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
 args = parser.parse_args()
 if args.rounds < 3:
@@ -43,6 +44,8 @@ if args.large_gallery:
     options.append('--large-gallery')
 if args.pursuit:
     options.append('--pursuit')
+if args.gait:
+    options.append('--gait')
 with subprocess.Popen([driver, 'write', *options], env=envs[0], stdout=subprocess.PIPE) as source:
     try:
         subprocess.run([driver, 'check', *options], env=envs[1], stdin=source.stdout, check=True)

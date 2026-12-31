@@ -141,31 +141,15 @@ function createRig(__rig, motion) {
         tail: Array.from({ length: 13 }, point),
       };
       function solvePose(Q, debug) {
-        const p = landmarks, b = Eq.body, t = Q.tail, data = joints;
-        let i = 0;
-        function put(v) { data[i++] = v.x; data[i++] = v.y; data[i++] = v.z; }
-        function angles(v) { data[i++] = v.yaw; data[i++] = v.pitch; data[i++] = v.roll; }
-        function paw(v) { put(v); data[i++] = v.curl || 0; }
-        put(Q.root); angles(Q.root); data[i++] = Q.root.squash ?? 1; data[i++] = Q.root.pivotY || 0;
-        put(Q.pelvis); data[i++] = Q.pelvis.roll || 0;
-        put(Q.chest); data[i++] = Q.chest.roll || 0;
-        put(Q.head); angles(Q.head);
-        paw(Q.legFL); paw(Q.legFR); paw(Q.legBL); paw(Q.legBR);
-        data[i++] = t.lift; data[i++] = t.side; data[i++] = t.curlUp || 0; data[i++] = t.curlSide || 0;
-        data[i++] = t.wave || 0; data[i++] = t.phase || 0; data[i++] = t.ground ?? 1;
-        data[i++] = Q.earL.pitch || 0; data[i++] = Q.earL.splay || 0;
-        data[i++] = Q.earR.pitch || 0; data[i++] = Q.earR.splay || 0;
-        data[i++] = Q.ham?.cheek ?? Q.rab?.tip ?? 0;
-        data[i++] = Q.mouth.open || 0; data[i++] = Q.fx.meow || 0;
+        const p = landmarks, b = Eq.body, data = joints;
         if (!Eq.anatomy) Eq.anatomy = new Float64Array([
           ...fA.skull, ...b.foot, Eq.head, Eq.headPull, fA.upper, fA.fore, fA.thigh, fA.shin,
           fA.tailLen, fA.tailR0, fA.tailR1, ...b.pelvis, ...b.mid, ...b.chest, ...b.neck,
           ...b.front, ...b.back[0], ...b.back[1], b.paw, Eq.earMelt, +!!Eq.earLoose,
           Eq.smallPet || 0, Eq.dog || 0,
         ]);
-        data.set(Eq.anatomy, i);
-        __rig.solve(data.buffer, +!!debug);
-        i = 0;
+        __rig.solve(Q, Eq.anatomy.buffer, data.buffer, +!!debug);
+        let i = 0;
         function read(v) { v.x = data[i++]; v.y = data[i++]; v.z = data[i++]; }
         read(p.pelvis); read(p.chest); read(p.head); read(p.forward); p.headDirection = data[i++];
         read(p.legFL.foot); read(p.legFR.foot);
@@ -184,20 +168,13 @@ function createRig(__rig, motion) {
         __rig.rim(scale);
       }
       const rgb = (color) => color ? parseInt(color.slice(1), 16) : -1;
-      function drawFace(pose, scale) {
-        // Animated channels first, then immutable dimensions and RGB palettes.
+      function drawFace(scale) {
         if (!gq.faceData) {
           const kind = gq.animal === "hamster" ? 2 : gq.animal === "rabbit" ? 3 : Eq.mouth ? 1 : 0;
-          gq.faceData = new Float64Array(30);
-          gq.faceData.set([fA.eyeAz, fA.eyeEl, fA.eyeR, fA.eyeW, fA.spinEl, fA.spinR, fA.spokeL, fA.spokeW,
-            rgb(gq.eye), rgb(gq.lid), rgb(gq.pupil), rgb(gq.mouth), rgb(gq.nose), kind, ...gq.spin[0], ...gq.spin[1]], 10);
+          gq.faceData = new Float64Array([fA.eyeAz, fA.eyeEl, fA.eyeR, fA.eyeW, fA.spinEl, fA.spinR, fA.spokeL, fA.spokeW,
+            rgb(gq.eye), rgb(gq.lid), rgb(gq.pupil), rgb(gq.mouth), rgb(gq.nose), kind, ...gq.spin[0], ...gq.spin[1]]);
         }
-        const eyes = pose.eyes, data = gq.faceData;
-        data[0] = eyes.open; data[1] = eyes.lookX; data[2] = eyes.lookY;
-        data[3] = eyes.happy; data[4] = eyes.dizzy; data[5] = eyes.phase;
-        data[6] = pose.mouth.open; data[7] = pose.spinner.alpha; data[8] = pose.spinner.phase;
-        data[9] = pose.ham?.nose || pose.rab?.nose || 0;
-        __rig.face(data.buffer, scale);
+        __rig.face(gq.faceData.buffer, scale);
       }
       function AV(o, Q, y, F, J, G) {
         ((o.lineJoin = o.lineCap = "round"),
@@ -594,7 +571,10 @@ function createRig(__rig, motion) {
       function drawPose(Q, { x, y, scale, view, debug }, dpi) {
         const o = __rig;
         eq();
-        if (Eq.pose) Q = Eq.pose(Q, nq);
+        if (Eq.letters) {
+          for (const key in Eq.letters) oV[key] ||= Eq.letters[key];
+          Eq.letters = null;
+        }
         const physicalScale = scale * dpi,
           hi = physicalScale > 3,
           pose = solvePose(Q, debug);
@@ -602,7 +582,7 @@ function createRig(__rig, motion) {
         o.save();
         o.translate(x, y);
         o.scale(scale, scale);
-        o.shadow(Q.shadow.alpha, Q.shadow.scale ?? 1, Q.root.x, Q.root.z, +hi);
+        o.shadow(+hi);
         VV(o, Q, { layer: "back" }, pose);
         if (hi) o.samples(1);
         const left = Tq(pose.earL.tip), right = Tq(pose.earR.tip);
@@ -625,10 +605,10 @@ function createRig(__rig, motion) {
           o.save();
           o.clip();
           o.fillStyle = gq.stripe;
-          o.stripes(+hi, Q.spinner.alpha || 0);
+          o.stripes(+hi);
           o.restore();
         }
-        drawFace(Q, physicalScale);
+        drawFace(physicalScale);
         dq(o, physicalScale, pose);
         VV(o, Q, {
           layer: "front",
@@ -637,8 +617,7 @@ function createRig(__rig, motion) {
         if (debug) xV(o, pose, scale);
         o.restore();
       }
-      const nq = { LETTERS: oV },
-        Hq = {
+      const Hq = {
           drawPose,
           addAnimal: iq,
           ANIMALS: DV,
@@ -692,93 +671,8 @@ function createRig(__rig, motion) {
           );
       motion.setIdle(IV({ tail: { lift: 50 * B, curlUp: 55 * B, side: 0, curlSide: 0 } }));
       const DV = (phase) => motion.idle(phase);
-      const Fq = DV(0),
-        gq = { stride: 40, duty: 0.62 },
-        Eq = { legBL: 0, legFL: 0.25, legBR: 0.5, legFR: 0.75 };
-      function fA(q, V, r, g) {
-        q = lA(q);
-        const C = (V * r) / 2;
-        if (q < r) return { z: C - V * q, y: 0, curl: 0, swing: 0 };
-        const w = (q - r) / (1 - r),
-          L = 1 - r,
-          P = -V * L,
-          EA = w * w,
-          Z = EA * w,
-          IA = (2 * Z - 3 * EA + 1) * -C + (Z - 2 * EA + w) * P + (3 * EA - 2 * Z) * C + (Z - EA) * P,
-          zA = g * Math.pow(Math.sin(Math.PI * Math.pow(w, 0.85)), 1.25);
-        return {
-          z: IA,
-          y: zA,
-          curl: Math.pow(Math.sin(Math.PI * Math.pow(w, 0.7)), 2),
-          swing: Math.sin(Math.PI * w),
-        };
-      }
-      function eq(q) {
-        const V = IV();
-        for (const r in Eq) {
-          const g = fA(q - Eq[r], gq.stride, gq.duty, r[3] === "F" ? 10.5 : 9),
-            C = r[4] === "L" ? 1 : -1,
-            w = V[r];
-          ((w.z += g.z), (w.y = g.y), (w.curl = 0.8 * g.curl), (w.x = C * (8.6 - 1.4 * g.swing)));
-        }
-        return (
-          (V.pelvis.y = 27.4 + 1.3 * rA(2 * q - 0.62)),
-          (V.chest.y = 29 + 1.3 * rA(2 * q - 0.62 - 0.5)),
-          (V.pelvis.x = 1.6 * rA(q - 0.31)),
-          (V.chest.x = 1.4 * rA(q - 0.56)),
-          (V.pelvis.roll = 6 * B * rA(q - 0.31)),
-          (V.chest.roll = 5 * B * rA(q - 0.56)),
-          (V.head.y = 52 + 1.2 * rA(2 * q - 1.28)),
-          (V.head.z = 24.5 + 0.8 * rA(2 * q - 0.3)),
-          (V.head.x = 1 * rA(q - 0.62)),
-          (V.head.pitch = 3 * B + 2.2 * B * rA(2 * q - 0.2)),
-          (V.head.roll = -2 * B * rA(q - 0.6)),
-          (V.earL.pitch = V.earR.pitch = 5 * B + 3 * B * rA(2 * q - 0.45)),
-          Object.assign(V.tail, {
-            lift: 48 * B + 4 * B * rA(2 * q - 0.8),
-            curlUp: 62 * B + 9 * B * rA(2 * q - 1.05),
-            side: 12 * B * rA(q - 0.45),
-            curlSide: 30 * B * rA(q - 0.68),
-          }),
-          V
-        );
-      }
-      const iq = { stride: 100, duty: 0.27 },
-        cq = { legBL: 0, legBR: 0.07, legFR: 0.43, legFL: 0.51 };
-      function HA(q) {
-        const V = IV(),
-          r = rA(q - 0.36),
-          g = 0.5 + 0.5 * rA(2 * q - 0.74);
-        for (const C in cq) {
-          const w = C[3] === "F",
-            L = C[4] === "L" ? 1 : -1,
-            P = fA(q - cq[C], iq.stride, iq.duty, w ? 13 : 12),
-            EA = V[C];
-          ((EA.z = (w ? 22 : -16) + P.z), (EA.y = P.y), (EA.curl = 0.9 * P.curl), (EA.x = L * (w ? 7.5 : 9)));
-        }
-        return (
-          (V.pelvis.y = 26 + 4 * g + 4.5 * rA(q - 0.86)),
-          (V.chest.y = 27 + 4 * g + 4 * rA(q - 0.3)),
-          (V.pelvis.z = -16 - 4.5 * r),
-          (V.chest.z = 14 + 5 * r),
-          (V.head.y = 47 + 4 * g + 2.6 * rA(q - 0.36)),
-          (V.head.z = 27 + 5 * r),
-          (V.head.pitch = 7 * B - 6 * B * rA(q - 0.42)),
-          (V.earL.pitch = V.earR.pitch = 18 * B + 7 * B * rA(q - 0.62)),
-          (V.earL.splay = V.earR.splay = 6 * B),
-          Object.assign(V.tail, {
-            lift: 20 * B + 13 * B * rA(q - 0.16),
-            curlUp: 12 * B + 28 * B * rA(q - 0.42),
-            side: 5 * B * z(q),
-            curlSide: 10 * B * z(q - 0.15),
-            wave: 0.1,
-            phase: -VA * q,
-          }),
-          (V.shadow.scale = 1 - 0.1 * g),
-          (V.shadow.alpha = 1 - 0.15 * g),
-          V
-        );
-      }
+      const Fq = DV(0);
+      const kinds = { cat: 0, dog: 1, pug: 2, dachshund: 3, hamster: 4, rabbit: 5 };
       const LA = aV({
         pelvis: { y: 14, z: -6 },
         chest: { y: 33, z: 3.5 },
@@ -1446,8 +1340,8 @@ function createRig(__rig, motion) {
       }
       const s = {
           idle: { label: "Idle", duration: 4, loop: !0, frames: 32, pose: DV },
-          walk: { label: "Walk", duration: 0.72, loop: !0, frames: 16, pose: eq, strideLength: gq.stride },
-          run: { label: "Run", duration: 0.44, loop: !0, frames: 12, pose: HA, strideLength: iq.stride },
+          walk: { label: "Walk", duration: 0.72, loop: !0, frames: 16, pose: (t) => motion.gaitPose(kinds[l], 0, t) },
+          run: { label: "Run", duration: 0.44, loop: !0, frames: 12, pose: (t) => motion.gaitPose(kinds[l], 1, t) },
           sit: { label: "Sit", duration: 4, loop: !0, frames: 32, pose: tA },
           loading: { label: "Loading", duration: 3.2, loop: !0, frames: 32, pose: Qq },
           lieDown: { label: "Lie down", duration: 2.1, loop: !1, frames: 32, pose: Oq, next: "sleep" },
@@ -1492,6 +1386,7 @@ function createRig(__rig, motion) {
         t = {};
       let l = "cat";
       for (const q in s) {
+        if (q === "walk" || q === "run") continue;
         const V = s[q].pose;
         s[q].pose = (r, g) => {
           const C = t[l] && t[l][q];
@@ -1528,7 +1423,7 @@ function createRig(__rig, motion) {
         MEOW: _,
         stretchAt: eV,
         names: Object.keys(s),
-        strideLength: { walk: gq.stride, run: iq.stride },
+        get gaitKind() { return kinds[l]; },
       };
     })(modules),
     (function (UA) {
@@ -1584,10 +1479,7 @@ function createRig(__rig, motion) {
         return {
           kind: "dog", dog: breed, head: t.HEAD, mouth: false, body: t.BODY,
           dim: Object.assign({ skull: t.SK }, t.dim), earLoose: true, earMelt: 3,
-          pose(p, tools) {
-            for (const letter in Iq) tools.LETTERS[letter] ||= Iq[letter];
-            return p;
-          },
+          letters: Iq,
         };
       }
       const Qq = {
@@ -1983,29 +1875,6 @@ function createRig(__rig, motion) {
               q
             );
           },
-          walk(s, t, l) {
-            const q = l(s);
-            GA(q, s, 2, 26 * cA);
-            const V = 0.5 + 0.5 * Wq(2 * s - 0.55);
-            return (
-              (q.earL.pitch = q.earR.pitch = 0.05),
-              PA(q, 0.05 + 0.2 * V, 0.05 + 0.2 * V),
-              (q.pelvis.roll += 2 * cA * wA(2 * s)),
-              q
-            );
-          },
-          run(s, t, l) {
-            const q = l(s),
-              V = 0.5 + 0.5 * Wq(s - 0.72);
-            return (
-              (q.earL.pitch = q.earR.pitch = 0.75 - 0.35 * V),
-              (q.earL.splay = q.earR.splay = 0.15 + 0.75 * V),
-              (q.tail.lift += 12 * cA),
-              (q.tail.curlUp += 10 * cA),
-              kA(q, 1, s, 1),
-              q
-            );
-          },
           sit(s, t, l) {
             const q = l(s),
               V = iV(s, 0.05, 0.93, 0.05);
@@ -2096,8 +1965,6 @@ function createRig(__rig, motion) {
         d = { dog: {} },
         DA = {
           idle: [9, 0.34],
-          walk: [2, 0.3],
-          run: [2, 0.2],
           sit: [10, 0.36],
           loading: [5, 0.26],
           stretch: [8, 0.5],
@@ -2147,15 +2014,9 @@ function createRig(__rig, motion) {
       (Y("pug", {
         curl: { lift: 0.05, up: 5.5, side: 0, out: 0.12 },
         trait(s, t, l) {
-          if (
-            ((t === "sit" || t === "loading") && ((s.tail.lift = 0), (s.tail.curlUp = 4.4)),
-            t === "roll" && ((s.tail.lift = 1.4), (s.tail.curlUp = 6)),
-            t === "sit" && (s.head.roll += 17 * cA * iV(l, 0.2, 0.44, 0.05) - 15 * cA * iV(l, 0.58, 0.8, 0.05)),
-            t === "walk" || t === "run")
-          ) {
-            const q = wA(l - 0.1) * (t === "walk" ? 1 : 0.5);
-            ((s.pelvis.roll += 6 * cA * q), (s.pelvis.x += 1.6 * q), (s.chest.roll += 4 * cA * q));
-          }
+          if (t === "sit" || t === "loading") { s.tail.lift = 0; s.tail.curlUp = 4.4; }
+          if (t === "roll") { s.tail.lift = 1.4; s.tail.curlUp = 6; }
+          if (t === "sit") s.head.roll += 17 * cA * iV(l, 0.2, 0.44, 0.05) - 15 * cA * iV(l, 0.58, 0.8, 0.05);
         },
       }),
         Y("dachshund", {
@@ -2187,12 +2048,6 @@ function createRig(__rig, motion) {
           head: 0.92,
           skull: [24.5, 20.5, 21],
           bodyR: 18,
-          bz: 0.55,
-          hy: 0.62,
-          hz: 0.6,
-          hz0: 4,
-          by: 10.5,
-          tl: -40,
           tlen: 11.5,
           tr: [3, 2.6],
         };
@@ -2275,46 +2130,6 @@ function createRig(__rig, motion) {
           ],
         ],
       };
-      function iV(M, _) {
-        for (const g in _q) _.LETTERS[g] || (_.LETTERS[g] = _q[g]);
-        M = DV(M);
-        const hA = M.pelvis,
-          d = M.chest,
-          DA = M.head,
-          n = DA.x - d.x,
-          Y = DA.y - d.y,
-          s = DA.z - d.z,
-          t = d.y - hA.y;
-        ((hA.y = eq.by + 1 + 0.36 * hA.y),
-          (d.y = hA.y - 1 + 0.62 * t),
-          (hA.z *= eq.bz),
-          (d.z *= eq.bz),
-          (DA.x = d.x + 0.75 * n),
-          (DA.y = d.y + eq.hy * Y),
-          (DA.z = d.z + eq.hz * s + eq.hz0));
-        const l = M.legFL,
-          q = M.legFR,
-          V = Iq(0, 34, qq(l.y, q.y)) * Iq(28, 38, qq(l.z, q.z));
-        ((d.y += 11 * V), (d.z += 4 * V), (DA.y += 11 * V), (DA.z += 3 * V));
-        for (const g of [M.legBL, M.legBR]) g.y > 0 && (g.y *= 0.5);
-        const r = M.eyes.open;
-        return (
-          (M.eyes.open = r < 0.42 ? 0.1 * r : Gq(0.042, aq(r, 0.6), Iq(0.42, 0.5, r))),
-          (M.ham = {
-            cheek: jA(aq(M.tail.wave, M.spinner.alpha * (0.72 + 0.28 * OA.sin(M.spinner.phase)))),
-            nose: VA(M.tail.phase),
-          }),
-          (M.tail = Object.assign(M.tail, {
-            lift: Gq(180, Gq(eq.tl, 35, Iq(4, 16, t)), jA(M.tail.ground)) * fA,
-            curlUp: 0.6,
-            side: 0.4 * jA(M.tail.side, -0.6, 0.6),
-            curlSide: 0,
-            wave: 0,
-            phase: 0,
-          })),
-          M
-        );
-      }
       aV.addAnimal("hamster", {
         coats: {
           hamster: {
@@ -2375,7 +2190,7 @@ function createRig(__rig, motion) {
         word: "SQUEAK",
         mouth: !1,
         smallPet: 1,
-        pose: iV,
+        letters: _q,
       });
       const cA = (M, _, hA, d, DA) => (
           (M.tail.phase = 1.5 * yq(_, hA, d, (d - hA) * 0.25) * OA.sin((DA * (_ - hA)) / (d - hA))),
@@ -2451,36 +2266,6 @@ function createRig(__rig, motion) {
         Pq = _A(ZA(SA("sit")), SA("sit")),
         wq = (M, _, hA) => lq(lq(hA(M), Pq, Iq(0.05, 0.24, M) * (1 - Iq(0.36, 0.56, M))), pq, Iq(0.56, 0.9, M)),
         Bq = (M, _, hA) => lq(hA(M), pq, 1 - Iq(0.06, 0.32, M)),
-        $q = (M, _, hA) => {
-          const d = hA(M);
-          return (
-            (d.pelvis.x += 1.2 * OA.cos(M - 0.31)),
-            (d.pelvis.y += 1.6 * OA.cos(4 * M)),
-            (d.chest.y += 1.6 * OA.cos(4 * M - 0.3)),
-            (d.head.y -= 1.5),
-            d
-          );
-        },
-        xq = (M, _, hA) => {
-          const d = hA(M),
-            DA = 0.35;
-          for (const Y of ["pelvis", "chest", "head"])
-            for (const s of ["y", "z"])
-              d[Y][s] = Gq(
-                { pelvis: { y: 27, z: -16.5 }, chest: { y: 26, z: 15 }, head: { y: 46, z: 29 } }[Y][s],
-                d[Y][s],
-                DA,
-              );
-          const n = 1.6 * OA.cos(4 * M);
-          return (
-            (d.pelvis.y += n),
-            (d.chest.y += n),
-            (d.head.y += 0.6 * n),
-            (d.earL.pitch += 0.2),
-            (d.earR.pitch += 0.2),
-            d
-          );
-        },
         RA = (M) => Math.atan2(VA(M), z(M)),
         rV = (() => {
           const M = SA("idle"),
@@ -2558,8 +2343,6 @@ function createRig(__rig, motion) {
         };
       B.own.hamster = {
         idle: oA,
-        walk: $q,
-        run: xq,
         sit: GA,
         loading: kA,
         lieDown: wq,
@@ -2587,7 +2370,6 @@ function createRig(__rig, motion) {
           over: Fq,
           add: gq,
           seq: Eq,
-          frac: fA,
           DEG: eq,
         } = OA,
         iq = {
@@ -2661,44 +2443,6 @@ function createRig(__rig, motion) {
             ],
           ],
         };
-      function uV(n, Y) {
-        for (const Z in gV) Y.LETTERS[Z] || (Y.LETTERS[Z] = gV[Z]);
-        n = DV(n);
-        const s = n.pelvis,
-          t = n.chest,
-          l = n.head,
-          q = l.x - t.x,
-          V = l.y - t.y,
-          r = l.z - t.z,
-          g = t.y - s.y;
-        ((s.y = 3.5 + 0.74 * s.y),
-          (t.y = s.y - 2 + 0.86 * g),
-          (s.z *= 0.72),
-          (t.z *= 0.74),
-          (l.x = t.x + 0.85 * q),
-          (l.y = t.y + 0.76 * V),
-          (l.z = t.z + 0.66 * r + 2.5));
-        const C = n.legFL,
-          w = n.legFR,
-          L = Iq(8, 34, qq(C.y, w.y)) * Iq(28, 38, qq(C.z, w.z));
-        ((t.y += 7 * L), (t.z += 5 * L), (l.y += 7 * L), (l.z += 4 * L));
-        const P = n.eyes.open;
-        ((n.eyes.open = P < 0.42 ? 0.1 * P : Gq(0.042, aq(P, 0.6), Iq(0.42, 0.5, P))),
-          (n.rab = { tip: jA(n.tail.wave, -1.6, 2.2), nose: VA(n.tail.phase) }));
-        const EA = jA(Math.atan2(t.y - s.y, aq(4, $A(t.x - s.x, t.z - s.z))), -0.6, 0.5) * (1 - Iq(8, 18, g));
-        return (
-          Object.assign(n.tail, {
-            lift: Gq(180, Gq(-42 - 22 * EA, 12, Iq(8, 18, g)), jA(n.tail.ground)) * eq,
-            curlUp: 0,
-            side: 0,
-            curlSide: 0,
-            wave: 0,
-            phase: 0,
-            ground: 0,
-          }),
-          n
-        );
-      }
       aV.addAnimal("rabbit", {
         kind: "rabbit",
         bubble: 18,
@@ -2761,7 +2505,7 @@ function createRig(__rig, motion) {
         word: "THUMP",
         mouth: !1,
         smallPet: 2,
-        pose: uV,
+        letters: gV,
       });
       const ZA = OA.sin,
         oA = OA.cos,
@@ -2797,71 +2541,6 @@ function createRig(__rig, motion) {
           l = yq(n, 0.66, 0.92, 0.06);
         return ((t.earR.splay += 0.3 * l), (t.earR.pitch += 0.2 * l), pq(t, 0.04 * (1 - oA(n))), t);
       };
-      const wq = B.strideLength.walk,
-        Bq = { legBL: [0, 0.44], legBR: [0.02, 0.44], legFL: [0.52, 0.4], legFR: [0.6, 0.4] };
-      function $q(n, Y, s) {
-        n = fA(n);
-        const t = (wq * Y) / 2;
-        if (n < Y) return { z: t - wq * n, y: 0, curl: 0 };
-        const l = 1 - Y,
-          q = (n - Y) / l,
-          V = -wq * l,
-          r = q * q,
-          g = r * q;
-        return {
-          z: (2 * g - 3 * r + 1) * -t + (g - 2 * r + q) * V + (3 * r - 2 * g) * t + (g - r) * V,
-          y: s * Math.pow(VA(lA * Math.pow(q, 0.85)), 1.25),
-          curl: Math.pow(VA(lA * Math.pow(q, 0.7)), 2),
-        };
-      }
-      ((Uq.walk = (n, Y, s) => {
-        const t = Pq(s(n), n, 2),
-          l = PA("idle");
-        for (const V in Bq) {
-          const r = $q(n - Bq[V][0], Bq[V][1], V[3] === "F" ? 9 : 10),
-            g = t[V];
-          ((g.x = (V[4] === "L" ? 1 : -1) * 8.6),
-            (g.z = (V[3] === "F" ? 17 : -17) + r.z),
-            (g.y = r.y),
-            (g.curl = 0.6 * r.curl));
-        }
-        const q = oA(n - 0.46);
-        return (
-          Object.assign(t.pelvis, { x: 0, y: 27.5 + 5.5 * oA(n - 0.72), z: -15.5 - 3 * q, roll: 0 }),
-          Object.assign(t.chest, { x: 0, y: 28.5 + 5 * oA(n - 0.28), z: 13.5 + 3 * q, roll: 0 }),
-          Object.assign(t.head, {
-            x: 0,
-            y: 53 + 5.5 * oA(n - 0.33),
-            z: 24 + 3 * q,
-            yaw: 0,
-            roll: 0,
-            pitch: 3 * eq - 7 * eq * oA(n - 0.24),
-          }),
-          pq(t, 0.3 + 0.26 * oA(n - 0.4) - t.earL.pitch),
-          (t.earL.splay = t.earR.splay = -0.16),
-          (t.tail.wave = 0.15 + 0.4 * oA(n - 0.52)),
-          (t.shadow.scale = 1 - 0.05 * (0.5 + 0.5 * q)),
-          t
-        );
-      }),
-        (Uq.run = (n, Y, s) => {
-          const t = Pq(s(n), n, 2),
-            l = oA(n - 0.36),
-            q = 0.5 + 0.5 * oA(2 * n - 0.74);
-          return (
-            (t.pelvis.y = 25 + 5 * q + 6 * oA(n - 0.74)),
-            (t.chest.y = 26 + 5 * q + 6 * oA(n - 0.22)),
-            (t.pelvis.z = -16 - 5 * l),
-            (t.chest.z = 14 + 6 * l),
-            (t.head.y = 47 + 5 * q + 6 * oA(n - 0.27)),
-            (t.head.z = 27 + 5 * l),
-            (t.head.pitch = 5 * eq - 9 * eq * oA(n - 0.2)),
-            (t.earL.pitch = t.earR.pitch = 0.95 + 0.25 * oA(n - 0.36)),
-            (t.earL.splay = t.earR.splay = 0.02),
-            (t.tail.wave = 0.25 + 0.35 * oA(n - 0.5)),
-            t
-          );
-        }));
       const xq = (n) => gq(n, { pelvis: { y: 1 }, chest: { y: 1 }, head: { y: 1, roll: -0.06 } });
       ((Uq.sit = (n, Y, s) => {
         const t = Pq(xq(s(n)), n, 14),
@@ -3105,18 +2784,15 @@ function createRig(__rig, motion) {
       "use strict";
       const aV = UA.CatPose,
         B = () => UA.CatClips,
-        VA = () => UA.CatClips,
         {
           sin: z,
           cos: rA,
-          sqrt: aq,
           abs: qq,
           min: QA,
           max: lA,
           exp: $A,
           PI: JA,
           hypot: OA,
-          atan2: jA,
           sign: Gq,
           floor: Iq,
         } = Math,
@@ -3131,23 +2807,13 @@ function createRig(__rig, motion) {
         iq = aV.wrap,
         HA = -JA / 4,
         LA = { left: "pawLeft", right: "pawRight", both: "pawBoth" },
-        tA = { left: ["legFL"], right: ["legFR"], both: ["legFL", "legFR"] },
-        Qq = ["legFL", "legFR", "legBL", "legBR"],
+        pawMask = { left: 1, right: 2, both: 3 },
+        gaitName = ["idle", "walk", "run"],
         wA = {
           look: 0.12,
           dash: 0.3,
           jumpPx: 150,
           walkOn: 20,
-          walkOff: 9,
-          runOn: 185,
-          runOff: 130,
-          walkRate: 3.5,
-          runRate: 4.6,
-          stretch: [1.32, 1.8],
-          ease: { walk: 2.4, run: 2.9 },
-          stepAt: 9,
-          stepMax: 17,
-          settleAt: 2.2,
           sitAfter: 1,
           sleepAfter: 2.2,
           faceAfter: 0.5,
@@ -3298,7 +2964,7 @@ function createRig(__rig, motion) {
         }
       }
       function gV() {
-        const lq = VA().clips,
+        const lq = B().clips,
           _A = { C: lq },
           SA = (GA, kA, PA, Uq) => {
             let pq = kA,
@@ -3321,39 +2987,6 @@ function createRig(__rig, motion) {
             _A.riseAt = GA / 100;
             break;
           }
-        _A.gait = {};
-        for (const GA of ["walk", "run"]) {
-          const PA = {
-            stride: lq[GA].strideLength || (VA().strideLength || {})[GA] || 60,
-            mid: {},
-            air: [],
-            down: {},
-          };
-          for (const pq of Qq) PA.mid[pq] = [1e9, -1e9];
-          const Uq = [];
-          for (let pq = 0; pq < 72; pq++) {
-            const Pq = lq[GA].pose(pq / 72);
-            let wq = 1e9;
-            for (const Bq of Qq)
-              ((wq = QA(wq, Pq[Bq].y)),
-                (PA.mid[Bq][0] = QA(PA.mid[Bq][0], Pq[Bq].z)),
-                (PA.mid[Bq][1] = lA(PA.mid[Bq][1], Pq[Bq].z)));
-            Uq.push(wq > 0.4);
-          }
-          for (const pq of Qq) PA.mid[pq] = (PA.mid[pq][0] + PA.mid[pq][1]) / 2;
-          for (let pq = 0; pq < 72; pq++) {
-            if (!Uq[pq]) {
-              PA.air.push(-1);
-              continue;
-            }
-            let Pq = 0,
-              wq = 0;
-            for (; Pq < 72 && Uq[(pq - Pq - 1 + 72) % 72];) Pq++;
-            for (; wq < 72 && Uq[(pq + wq + 1) % 72];) wq++;
-            PA.air.push((Pq + 0.5) / (Pq + wq + 1));
-          }
-          ((PA.airAt = (pq) => PA.air[Iq(eq(pq) * 72) % 72]), (_A.gait[GA] = PA));
-        }
         const oA = lq.pawLeft;
         return (
           (_A.hit = oA.hit || 0.4),
@@ -3411,13 +3044,7 @@ function createRig(__rig, motion) {
           zA = null,
           rq = 0,
           nA = "idle",
-          vA = 0,
-          WA = 0,
-          jq = 0,
-          YA = 0,
-          vq = 0,
           hq = 0,
-          oq = 0,
           XA = 0,
           Sq = { x: RA.x, y: RA.y },
           FA = 0,
@@ -3432,7 +3059,7 @@ function createRig(__rig, motion) {
           yA = "idle",
           tq = null,
           mA = null;
-        const bA = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 }, oV = {};
+        const bA = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 };
         let nV = 0, SV = 0;
         let pV = null;
         const Rq = (i) => i === "spinFall" || i === "purr360",
@@ -3514,7 +3141,7 @@ function createRig(__rig, motion) {
         function y(i) {
           const I = pA.name,
             E = (S) => {
-              (VV("idle", S), (nA = "idle"), (WA = 0));
+              (VV("idle", S), stopGait());
             };
           I === "sit" || I === "loading" || I === "roll" || (I === "lieDown" && pA.t < SA.sitAt + 0.12)
             ? E(0.17)
@@ -3528,7 +3155,7 @@ function createRig(__rig, motion) {
           if (
             (pA.name === "purr360" && VV("idle", 0.12),
             (BV(pA.name) || pA.name === "wake" || pA.name === "loading" || pA.name === "roll") &&
-              (VV("idle", 0.13), (WA = 0), (nA = "idle")),
+              (VV("idle", 0.13), stopGait()),
             !j)
           ) {
             ((j = { side: i, t: 0, hit: !1 }), (xA = []));
@@ -3546,7 +3173,7 @@ function createRig(__rig, motion) {
             (Sq.y = RA.y),
             Pq("meow", { loud: i }),
             (pA.name === "lieDown" || pA.name === "sleep" || pA.name === "wake") &&
-              (VV("idle", 0.16), (WA = 0), (nA = "idle")),
+              (VV("idle", 0.16), stopGait()),
             !tq)
           ) {
             tq = { t: 0, clock: 0, loud: i, to: i };
@@ -3575,7 +3202,7 @@ function createRig(__rig, motion) {
             (j = null),
             (xA = []),
             (FA = 0),
-            pA.name !== "idle" && (VV("idle", 0.16), (WA = 0), (nA = "idle")));
+            pA.name !== "idle" && (VV("idle", 0.16), stopGait()));
           const I = mA;
           return (
             (mA = {
@@ -3642,11 +3269,14 @@ function createRig(__rig, motion) {
           }
           if ((I(), BV(i))) {
             if (qq(iq(c() - q)) > 0.05 || pA.name === "spinFall") {
-              (pA.name !== "idle" && (VV("idle", 0.16), (WA = 0)), (nA = "idle"), (zA = i));
+              const restart = pA.name !== "idle";
+              if (restart) VV("idle", 0.16);
+              stopGait(restart);
+              zA = i;
               return;
             }
             e(i);
-          } else i === "idle" ? (VV("idle", 0.16), (WA = 0), (nA = "idle")) : (VV(i, 0.32), (pA.full = !0));
+          } else i === "idle" ? (VV("idle", 0.16), stopGait()) : (VV(i, 0.32), (pA.full = !0));
         }
         function e(i) {
           ((zA = null), (XA = i === "sleep" ? wA.sleepAfter : wA.sitAfter), VV(i, i === "lieDown" ? 0.16 : 0.32));
@@ -3686,25 +3316,12 @@ function createRig(__rig, motion) {
           }
           return U;
         }
-        function p(i) {
-          let I = 0,
-            E = 1e9;
-          const S = rA(q),
-            U = z(q);
-          for (let m = 0; m < 24; m++) {
-            const D = ZA[i].pose(m / 24);
-            let u = 0;
-            for (const k of Qq) {
-              const f = oV[k];
-              if (!f) return 0;
-              const v = f.x - t.x,
-                BA = f.z - t.z,
-                uA = v * U + BA * S;
-              u += (uA - D[k].z) ** 2 + 2 * (f.y - D[k].y) ** 2;
-            }
-            u < E && ((E = u), (I = m / 24));
-          }
-          return I;
+        // Mode, filtered speed, idle phase, slip and the two grip coordinates.
+        const gait = new Float64Array(6);
+        function stopGait(restart = true) {
+          nA = "idle";
+          if (restart) gait[2] = 0;
+          motion.stopGait(+restart);
         }
         function T(i, I) {
           if (((i = gq(+i || 0, 0, 0.05)), (lV = I != null && isFinite(I) ? I : lV + i * 1e3), i < 1e-4)) {
@@ -3757,8 +3374,7 @@ function createRig(__rig, motion) {
               (Sq.y = RA.y),
               k.t >= 1 &&
                 (VV("idle", 0.12),
-                (nA = "idle"),
-                (WA = 0),
+                stopGait(),
                 (DA = lV + wA.cooldown * 1e3),
                 (hA = !1),
                 OA(wq(RA.x) - t.x, Bq(RA.y) - t.z) > oA + 30 && kq()));
@@ -3770,15 +3386,14 @@ function createRig(__rig, motion) {
               (k.far = OA(wq(RA.x) - k.hx, Bq(RA.y) - k.hz) > lA(80, k.len * 1.2) ? k.far + i : 0));
             const CA = k.far > 0.14;
             (k.t >= 1 || CA) &&
-              (VV("idle", CA ? 0.14 : 0.1), (nA = "idle"), (WA = 0), (n = lV + wA.cooldown * 1e3));
+              (VV("idle", CA ? 0.14 : 0.1), stopGait(), (n = lV + wA.cooldown * 1e3));
           } else if (k.name === "wake") {
             const CA = !k.full;
             ((k.t += i / (CA ? wA.fastWake / SA.riseAt : f.duration)),
               k.full && (U > lA(wA.runWakePx, FA) || (S > 260 && U > FA + 8)) && y(!0),
               (CA ? k.t >= SA.riseAt : k.t >= 1) &&
                 (VV("idle", CA ? 0.18 : 0.05),
-                (nA = "idle"),
-                (WA = 0),
+                stopGait(),
                 (XA = 0),
                 (Sq.x = RA.x),
                 (Sq.y = RA.y),
@@ -3807,8 +3422,7 @@ function createRig(__rig, motion) {
               (k.sum > 0.6 || kA) &&
               ((k.t = kA ? k.t : CA.up),
               VV("idle", 0.26),
-              (nA = "idle"),
-              (WA = 0),
+              stopGait(),
               (Sq.x = RA.x),
               (Sq.y = RA.y),
               (FA = 0));
@@ -3878,12 +3492,7 @@ function createRig(__rig, motion) {
             l.x = pursuit[7]; l.z = pursuit[8];
           } else ((l.x = l.z = 0), (V *= $A(-i / 0.05)));
           C = aA;
-          const x = rA(q),
-            gA = z(q),
-            TA = OA(gA, x * 0.72),
-            NA = l.x * gA + l.z * x,
-            Cq = OA(l.x, l.z);
-          if (((rq += (OA(NA, 0.45 * (l.x * x - l.z * gA)) - rq) * (1 - $A(-i / 0.045))), eA)) {
+          if (eA) {
             const CA = OA(N - t.x, O - t.z) - oA,
               sq = w ? CA / lA(w.v, 1) : 0;
             if (!w || sq < 0.07) {
@@ -3892,46 +3501,12 @@ function createRig(__rig, motion) {
               for (const Mq of Vq) F(Mq);
             }
           }
-          const K = rq * TA;
-          if (pA.name === "idle") {
-            const CA = nA;
-            (mA && nA === "run" && (nA = "walk"),
-              (jq = K < wA.walkOff ? jq + i : 0),
-              kA
-                ? (nA = K > wA.walkOn ? "walk" : jq > 0.05 ? "idle" : nA)
-                : nA === "run"
-                  ? K < wA.runOff && (nA = K < wA.walkOn ? "idle" : "walk")
-                  : K > wA.runOn && !mA && (YA += i) > 0.07 * (1 - Eq(190, 290, K))
-                    ? (nA = "run")
-                    : nA === "walk"
-                      ? jq > 0.05 && (nA = "idle")
-                      : K > wA.walkOn && !Z && (nA = "walk"),
-              K <= wA.runOn && (YA = 0),
-              nA !== CA &&
-                (nA === "idle" ? ((WA = 0), kV(0.17)) : ((vA = p(nA)), kV(CA === "idle" ? 0.13 : 0.11))),
-              nA === "idle" && (WA += i / ZA.idle.duration));
-          }
-          let sA = 1;
-          vq = 0;
-          let dA = 0;
-          if (pA.name === "idle" && nA !== "idle") {
-            const CA = SA.gait[nA],
-              sq = nA === "walk" ? wA.walkRate : wA.runRate,
-              Vq = fA(wA.stretch[0], wA.stretch[1], x ** 4);
-            sA = gq(rq / (CA.stride * wA.ease[nA]), 1, Vq);
-            let Mq = (qq(NA) > 0.4 * Cq ? NA : 0) / (CA.stride * sA);
-            const Jq = sq * 1.02;
-            if (((vq = nA === "run" || kA ? Eq(1, 1.25, qq(Mq) / Jq) : 0), nA === "run" && vq > 0)) {
-              const sV = gq(qq(Mq) / Jq, 1, 4),
-                CV = CA.airAt(vA);
-              ((Mq = Gq(Mq) * (CV >= 0 ? fA(Jq, 2.7, Eq(1, 2, sV)) : Jq * fA(1, 1.45, Eq(1, 2, sV)))),
-                (dA = CV >= 0 ? z(JA * CV) * 9 * Eq(1, 2.4, sV) : 0));
-            } else Mq = gq(Mq, -Jq, Jq);
-            (nA === "run" && qq(Mq) < 1.6 && (Mq = Mq < -0.3 ? Mq : 1.6), (vA = eq(vA + Mq * i)));
-          }
+          motion.advanceGait(gait.buffer, i, B().gaitKind, t.x, t.z, q, l.x, l.z, V, Fq,
+            +(pA.name === "idle"), +kA, +!!mA, +!!Z, ZA.idle.duration);
+          nA = gaitName[gait[0]];
+          rq = gait[1];
           if (
-            ((oq += (dA - oq) * (1 - $A(-i / 0.03))),
-            pA.name === "idle" &&
+            (pA.name === "idle" &&
               !j &&
               !eA &&
               !w &&
@@ -3944,7 +3519,7 @@ function createRig(__rig, motion) {
               (uA ? XA > 0.22 && VV("loading", 0.3) : XA > wA.sitAfter && VV("sit", 0.34)),
             pA.name === "loading")
           ) {
-            if (D) (VV("idle", 0.16), (nA = "idle"), (WA = 0));
+            if (D) (VV("idle", 0.16), stopGait());
             else if (!uA) {
               const CA = pA.t;
               (VV("sit", 0.2, CA % 1), (XA = lA(XA, wA.sitAfter)));
@@ -3953,10 +3528,9 @@ function createRig(__rig, motion) {
           let $;
           const KA = pA.name;
           if (KA === "idle") {
-            if (nA === "idle") $ = ZA.idle.pose(kA ? 0 : eq(WA));
-            else if (kA && vq > 0) $ = ZA.idle.pose(0);
-            else if ((($ = ZA[nA].pose(vA)), sA > 1))
-              for (const CA of Qq) $[CA].z = SA.gait[nA].mid[CA] + ($[CA].z - SA.gait[nA].mid[CA]) * sA;
+            if (nA === "idle") $ = ZA.idle.pose(kA ? 0 : eq(gait[2]));
+            else if (kA && gait[3] > 0) $ = ZA.idle.pose(0);
+            else $ = motion.livePose(B().gaitKind);
           } else
             kA && KA === "roll"
               ? ($ = ZA.roll.pose(0.86))
@@ -3984,23 +3558,23 @@ function createRig(__rig, motion) {
             tq.t >= 1 || KA === "spinFall"
               ? (tq = null)
               : B().scream($, B().meowAt(tq.t), tq.loud, kA ? 0 : tq.clock));
-          const Dq = j ? tA[j.side] : mA && mA.g > 0.02 ? tA.both : [];
+          const mask = j ? pawMask[j.side] : mA && mA.g > 0.02 ? 3 : 0;
+          const target = j ? ZA[LA[j.side]].pose(SA.hit, q) : null;
           const follow = KA === "idle" && !kA ? 1 : KA === "sit" || KA === "loading" ? 0.25 : 0;
-          motion.update($, i, l.x, l.z, V, q, N + H.x * wA.look - t.x, O + H.z * wA.look - t.z,
-            oA, follow, +kA, +!!j);
+          hq = lA(0, hq - i / 0.3);
+          motion.update($, i, N + H.x * wA.look - t.x, O + H.z * wA.look - t.z, oA, follow,
+            +!!j, +(KA === "idle" || KA === "sit" || KA === "loading"), mask,
+            j?.hit ? j.hx : C.x, j?.hit ? j.hz : C.z, mA?.g ?? 0, j?.t ?? 0, SA.hit,
+            target?.legFL.x ?? 0, target?.legFL.z ?? 0, target?.legFR.x ?? 0, target?.legFR.z ?? 0,
+            hq, gait.buffer);
+          if (mask && !j) { mA.x = gait[4]; mA.z = gait[5]; }
           ((nV = { sleep: 1, spinFall: 1, purr360: 1 }[KA] ? $.fx.phase : eq(nV + i * 0.35)),
             ($.fx.phase = nV),
             KA === "spinFall" ? (SV = $.eyes.phase) : ($.eyes.phase = SV),
             (yV += ((uA ? 1 : 0) - yV) * (1 - $A(-i / 0.06))),
             yV < 0.004 ? ((yV = 0), (uq = 0)) : (uq += i * SA.spin),
             ($.spinner.alpha = QA(1, yV * 1.02)),
-            ($.spinner.phase = eq(SA.spin0 + uq)),
-            (hq = lA(0, hq - i / 0.3)));
-          const QV = kA ? 0 : 4.5 * Eq(9, 15, qq(V)) * (KA === "idle" ? 1 : 0),
-            hV = kA ? 0 : oq + 11 * z(JA * hq) + QV;
-          (hV > 0 && (($.root.y += hV), ($.shadow.scale *= 1 - 0.012 * hV), ($.shadow.alpha *= 1 - 0.015 * hV)),
-            W($, i, KA, Dq, hV),
-            ($.root.yaw += q));
+            ($.spinner.phase = eq(SA.spin0 + uq)));
           const Yq =
             KA === "spinFall"
               ? KA
@@ -4056,124 +3630,11 @@ function createRig(__rig, motion) {
           const U = ZA[E()],
             m = U.pose(j.t, q),
             D = U.pose(0, q),
-            mask = j.side === "left" ? 1 : j.side === "right" ? 2 : 3,
+            mask = pawMask[j.side],
             k = nA === "idle" ? 0 : 1;
           j.mv = j.mv == null ? k : j.mv + (k - j.mv) * (1 - $A(-I / 0.05));
           const weight = (j.chained ? 1 : Eq(0, 0.1, j.t)) * (1 - Eq(0.76, 1, j.t));
           motion.strike(i, m, D, mask, weight, j.mv);
-        }
-        function W(i, I, E, S, U) {
-          const m = q + i.root.yaw,
-            D = rA(m),
-            u = z(m),
-            k = t.x + i.root.x,
-            f = t.z + i.root.z,
-            v = E === "idle" || E === "sit" || E === "loading",
-            BA = U > 1.2 || !v,
-            uA = Qq.filter((TA) => oV[TA] && oV[TA].step),
-            AA = rq < 14 && qq(V) < 0.6,
-            N = OA(l.x, l.z * Fq) + qq(V) * 20,
-            O = gq(0.17 - N * 2e-4, 0.09, 0.17),
-            H = [];
-          for (const TA of Qq) {
-            const NA = i[TA],
-              Cq = k + NA.x * D + NA.z * u,
-              K = f - NA.x * u + NA.z * D,
-              sA = oV[TA] || (oV[TA] = { x: Cq, z: K, y: NA.y, rx: 0, rz: 0, h: 0, step: null, down: !0 });
-            if (
-              ((sA.bx = Cq), (sA.bz = K), (sA.curl = NA.curl), (sA.by = NA.y), BA || NA.y > 0.9 || S.includes(TA))
-            ) {
-              ((sA.step = null), (sA.down = !1));
-              const $ = $A(-I / (S.includes(TA) ? 0.03 : BA ? 0.05 : 0.04));
-              ((sA.rx *= $), (sA.rz *= $), (sA.h *= $));
-            } else if (sA.step) {
-              const $ = sA.step;
-              $.u = QA(1, $.u + I / $.dur);
-              const KA = Eq(0, 1, $.u),
-                Dq = $.tx == null ? 1 : 1 - Eq(0.35, 0.7, $.u),
-                bq = Cq + gq(l.x * $.dur * 0.6, -14, 14),
-                QV = K + gq(l.z * $.dur * 0.6, -14, 14);
-              (($.tx = Dq === 1 ? bq : fA($.tx, bq, Dq)),
-                ($.tz = Dq === 1 ? QV : fA($.tz, QV, Dq)),
-                (sA.rx = fA($.x, $.tx, KA) - Cq),
-                (sA.rz = fA($.z, $.tz, KA) - K),
-                (sA.h = $.h * z(JA * $.u)),
-                (sA.curl = lA(sA.curl, 0.5 * z(JA * $.u))),
-                $.u >= 1 && ((sA.step = null), (sA.down = !0), (sA.h = 0)));
-            } else {
-              if (
-                (sA.down ? ((sA.rx = sA.x - Cq), (sA.rz = sA.z - K)) : (sA.down = !0),
-                (sA.h *= $A(-I / 0.03)),
-                vq > 0 && nA !== "idle")
-              ) {
-                const $ = $A((-I / 0.05) * vq);
-                ((sA.rx *= $), (sA.rz *= $));
-              }
-              H.push([OA(sA.rx, sA.rz * Fq), TA, sA]);
-            }
-          }
-          H.sort((TA, NA) => NA[0] - TA[0]);
-          const aA = { legFL: "legFR", legFR: "legFL", legBL: "legBR", legBR: "legBL" },
-            MA = AA && nA === "idle" ? wA.settleAt : wA.stepAt,
-            x = wA.stepMax * (nA === "run" ? 1.4 : 1);
-          let gA = uA.length;
-          for (const [TA, NA, Cq] of H)
-            (TA > x || (TA > MA && gA < 2 && !oV[aA[NA]].step)) &&
-              ((Cq.step = { u: 0, dur: TA > x ? O * 0.75 : O, x: Cq.x, z: Cq.z, h: gq(3 + TA * 0.35, 3, 9) }),
-              gA++);
-          for (const TA of Qq) {
-            const NA = oV[TA],
-              Cq = i[TA];
-            let K = NA.bx + NA.rx,
-              sA = NA.bz + NA.rz,
-              dA = 0;
-            if (mA && !j && S.includes(TA)) {
-              const Dq = rA(q),
-                bq = z(q),
-                QV = mA.g;
-              let hV = C.x - (t.x + oA * bq),
-                Yq = C.z - (t.z + oA * Dq);
-              const CA = OA(hV, Yq),
-                sq = 26;
-              (CA > sq && ((hV *= sq / CA), (Yq *= sq / CA)),
-                (mA.x = t.x + oA * bq + hV),
-                (mA.z = t.z + oA * Dq + Yq),
-                (K += hV * QV),
-                (sA += Yq * QV),
-                (i.chest.x += (hV * Dq - Yq * bq) * 0.15 * QV),
-                (i.chest.z += (hV * bq + Yq * Dq) * 0.15 * QV));
-            } else if (S.includes(TA)) {
-              const Dq = ZA[LA[j.side]],
-                bq = Dq.pose(SA.hit, q)[TA],
-                QV = { x: S.length > 1 ? 0 : bq.x, z: bq.z },
-                hV = 0.25 / S.length,
-                Yq = Eq(0.12, SA.hit, j.t) * (1 - Eq(0.56, 0.86, j.t)),
-                CA = rA(q),
-                sq = z(q),
-                Vq = QV.z + 1.8,
-                Mq = j.hit ? j.hx : C.x,
-                Jq = j.hit ? j.hz : C.z;
-              let sV = Mq - (t.x + QV.x * CA + Vq * sq),
-                CV = Jq - (t.z - QV.x * sq + Vq * CA);
-              const cV = OA(sV, CV),
-                UV = 26;
-              (cV > UV && ((sV *= UV / cV), (CV *= UV / cV)),
-                (j.cx = sV * Yq),
-                (j.cz = CV * Yq),
-                (K += j.cx),
-                (sA += j.cz),
-                (dA = 0),
-                (i.chest.x += (j.cx * CA - j.cz * sq) * hV),
-                (i.chest.z += (j.cx * sq + j.cz * CA) * hV),
-                (NA.lx = K),
-                (NA.lz = sA),
-                (NA.wasHit = !0));
-            } else NA.wasHit && (NA.wasHit = !1);
-            ((NA.x = K), (NA.z = sA), (NA.y = Cq.y + NA.h + dA));
-            const $ = K - k,
-              KA = sA - f;
-            ((Cq.x = $ * D - KA * u), (Cq.z = $ * u + KA * D), (Cq.y = NA.y), (Cq.curl = NA.curl));
-          }
         }
         const b = {
           pointerMove: YV,
@@ -4211,13 +3672,7 @@ function createRig(__rig, motion) {
               mA && ((mA.x += S), (mA.z += U)),
               IA && ((IA.x += S), (IA.z += U)),
               j && j.hx != null && ((j.hx += S), (j.hz += U)));
-            for (const m in oV) {
-              const D = oV[m];
-              ((D.x += S),
-                (D.z += U),
-                D.step &&
-                  ((D.step.x += S), (D.step.z += U), D.step.tx != null && ((D.step.tx += S), (D.step.tz += U))));
-            }
+            motion.shiftFeet(S, U);
           },
           setReducedMotion(i) {
             kA !== !!i && ((kA = !!i), kV(0.15));
@@ -4231,9 +3686,6 @@ function createRig(__rig, motion) {
           _: {
             TUNE: wA,
             facts: SA,
-            get feet() {
-              return oV;
-            },
             get root() {
               return t;
             },
@@ -4251,7 +3703,7 @@ function createRig(__rig, motion) {
             },
           },
         };
-        motion.reset(ZA.idle.pose(0));
+        motion.reset(ZA.idle.pose(0), B().gaitKind);
         return b;
       }
       const cA = { create: uV, Shake: Wq, TUNE: wA };

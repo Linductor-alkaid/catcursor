@@ -38,33 +38,35 @@ void Geometry::bA(float* dest, int first, int last, int step, double smooth, dou
     for (int row = top; row <= bottom; ++row) {
         const double y = qV + row * uq;
         const double dy2 = (y - cy) * (y - cy);
+        // The two vertical supports are constant along the scanline. Their
+        // maximum is already a lower bound for the eight-way peak.
+        const double south = y - w[2*octant], north = -y - w[6*octant];
+        const double vertical = std::max(south, north);
         for (int col = left; col <= right; ++col) {
             const double x = mq + col * uq;
             const int index = row * FA + col;
             const double old = dest[index];
             if (old < -7) continue;
-            const double reach = bound + std::min(old + smooth, double(XA));
+            const double limit = std::min(old + smooth, double(XA));
+            if (vertical > limit) continue;
+            const double reach = bound + limit;
             if (reach < 0 || (x - cx) * (x - cx) + dy2 > reach * reach) continue;
 
             // Pick an octant, refine along the normal ring, then interpolate
             // the local peak from the winning normal and its two neighbors.
-            const double plus = (x + y) * invSqrt2;
-            const double minus = (y - x) * invSqrt2;
-            double peak = x - w[0];
-            int best = 0;
-            const auto consider = [&](double projection, int oct) {
-                const int i = oct * octant;
-                const double value = projection - w[i];
-                if (value > peak) { peak = value; best = i; }
-            };
-            consider(plus, 1);
-            consider(y, 2);
-            consider(minus, 3);
-            consider(-x, 4);
-            consider(-plus, 5);
-            consider(-y, 6);
-            consider(-minus, 7);
-            if (peak > old + smooth || peak > XA) continue;
+            const double east = x - w[0], west = -x - w[4*octant];
+            const double horizontal = std::max(east, west);
+            if (horizontal > limit) continue;
+            const double plus = (x + y) * invSqrt2, minus = (y - x) * invSqrt2;
+            const double se = plus - w[octant], sw = minus - w[3*octant];
+            const double nw = -plus - w[5*octant], ne = -minus - w[7*octant];
+            const double diagonal = std::max(std::max(se, sw), std::max(nw, ne));
+            if (diagonal > limit) continue;
+            // Preserve the first maximum in ring order, including exact ties.
+            double peak = std::max(std::max(horizontal, vertical), diagonal);
+            int best = peak == east ? 0 : peak == se ? octant : peak == south ? 2*octant :
+                       peak == sw ? 3*octant : peak == west ? 4*octant : peak == nw ? 5*octant :
+                       peak == north ? 6*octant : 7*octant;
             const auto next = [&] { return best + step == l ? 0 : best + step; };
             const auto previous = [&] { return best ? best - step : l - step; };
             const auto project = [&](int i) { return x * q[i] + y * V[i] - w[i]; };

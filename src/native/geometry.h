@@ -1,5 +1,6 @@
 #pragma once
 #include "dog.h"
+#include "motion.h"
 #include "small_pet.h"
 #include <vector>
 #include <array>
@@ -16,9 +17,10 @@ struct GridBox { int x0,y0,x1,y1; };
 struct Geometry {
     static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
     static constexpr int maxSamples=150;
-    static constexpr std::size_t poseSize=128, faceSize=30;
+    static constexpr std::size_t landmarkSize=128, anatomySize=34, faceSize=20;
     Geometry();
-    void solve(double* data,bool debug);
+    motion::Frame frame{};
+    void solve(const double* shape,double* landmarks,bool debug);
     void samples(bool hi);
     void project(double scale);
     Pose pose{};
@@ -43,6 +45,8 @@ struct Geometry {
     double mq=0,qV=0,uq=1;
     float *j[9],*xA,*eA,*yA;
     int32_t* tq;
+    struct EdgeSpan { int first,last; };
+    std::vector<EdgeSpan> edgeRows;
     double tipLX,tipLY,tipRX,tipRY;
     // Reused by rim() on every live frame. Keeping these buffers on the
     // geometry object removes four heap allocations from the hot path while

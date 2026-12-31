@@ -536,7 +536,14 @@ struct Desktop {
                 }
                 break;
             case WM_HOTKEY: self->choice=Toggle; break;
-            case WM_CLOSE: case WM_ENDSESSION: self->close=true; return 0;
+            case WM_ENDSESSION:
+                if (wp) {
+                    // Windows can end the process as soon as this handler returns.
+                    self->cursor.reset();
+                    self->close=true;
+                }
+                return 0;
+            case WM_CLOSE: self->close=true; return 0;
             case trayEvent:
                 if (lp==WM_RBUTTONUP) self->menuRequested=true;
                 if (lp==WM_LBUTTONDBLCLK) self->choice=View;
@@ -820,8 +827,7 @@ struct Desktop {
 };
 
 int testDesktop() {
-    // Test cursor creation and hotspot placement without replacing any system
-    // cursor. Only the helper process is allowed to install cursor images.
+    // Test recognition without replacing any system cursor.
     for (int mode : {1,2}) {
         HCURSOR cursor=pointer::makeCursor(mode);
         if (!cursor) return 6;
@@ -829,10 +835,18 @@ int testDesktop() {
         bool ok=GetIconInfo(cursor,&info)!=0;
         DestroyCursor(cursor);
         if (!ok) return 7;
+        const bool recognized=pointer::matchesReplacement(info);
+        // A custom cursor may have the same hotspot and mask. A single
+        // different pixel must keep it out of the recovery path.
+        std::vector<DWORD> row(pointer::cursorSize(),0);
+        row[0]=0xff123456u;
+        const DWORD bytes=DWORD(row.size()*sizeof(DWORD));
+        const bool custom=SetBitmapBits(info.hbmColor,bytes,row.data())==LONG(bytes) &&
+                          !pointer::matchesReplacement(info);
         DeleteObject(info.hbmColor);
         DeleteObject(info.hbmMask);
         const auto center = DWORD(pointer::cursorSize()/2);
-        if (info.xHotspot!=center || info.yHotspot!=center) return 8;
+        if (info.xHotspot!=center || info.yHotspot!=center || !recognized || !custom) return 8;
     }
     Layer pet, yarn;
     pet.create(L"Cat Cursor · Desktop test");
@@ -1123,7 +1137,13 @@ int testTaskbar() {
 int desktop(const std::vector<std::string>& args) {
     const std::string arg=args.empty() ? "" : args.front();
     if (arg=="--pointer" && args.size()==2) return pointer::watch(DWORD(std::stoul(args[1])));
-    if (arg=="--exit") return (signal(0)==0 || (sessionName()==L"Local\\CatCursorXi" && closeStudio())) ? 0 : 1;
+    if (arg=="--exit") {
+        if (signal(0)==0) return 0;
+        if (sessionName()!=L"Local\\CatCursorXi") return 1;
+        KernelHandle gate{CreateMutexW(nullptr,FALSE,sessionName().c_str())};
+        const bool recovered=gate.h && GetLastError()!=ERROR_ALREADY_EXISTS && pointer::recoverOrphan();
+        return closeStudio() || recovered ? 0 : 1;
+    }
     if (arg=="--toggle") return signal(1);
     if (arg=="--recall") return signal(2);
     if (arg=="--active") return signal(6);
@@ -1140,6 +1160,8 @@ int desktop(const std::vector<std::string>& args) {
     KernelHandle gate{CreateMutexW(nullptr,FALSE,test ? nullptr : sessionName().c_str())};
     if (!gate.h) return 1;
     if (!test && GetLastError()==ERROR_ALREADY_EXISTS) return smoke ? 2 : signal(3);
+    // Repair a previous interrupted run before the guard snapshots IDC_ARROW.
+    if (args.empty() && sessionName()==L"Local\\CatCursorXi") pointer::recoverOrphan();
     WNDCLASSW wc{};
     wc.hInstance=GetModuleHandleW(nullptr);
     wc.lpszClassName=windowClass;

@@ -111,6 +111,8 @@ sudo apt remove catcursor
 | 恢复跟随并找回球 | `catcursor --recall` | `.\CatCursor.exe --recall` |
 | 退出并恢复指针 | `catcursor --exit` | `.\CatCursor.exe --exit` |
 
+如果在 Windows 上强制结束了 CatCursor 和光标守护进程，箭头可能仍然隐形或显示为圆点。即使程序已经退出，也可以在程序目录运行 `.\CatCursor.exe --exit`。检测到残留的透明箭头或定位圆点时，程序会重新加载当前 Windows 光标方案。下次正常启动时也会自动检查。
+
 Windows 命令假设你在程序目录中打开 PowerShell。Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor` 换成 `./dist/catcursor`。再次运行程序可打开试玩页，Studio 在前台时桌面宠物暂时隐藏。快捷键冲突时请使用托盘或命令行。两个平台都支持 `--active`，退出码 `0` 表示正在跟随，`2` 表示暂未跟随，`1` 表示没有桌面实例。
 
 <a id="studio"></a>

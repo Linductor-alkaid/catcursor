@@ -7,6 +7,10 @@
 
 namespace cat::pointer {
 
+inline bool reloadScheme() {
+    return SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0)!=FALSE;
+}
+
 // The pet always lives in the layered window. Only the optional hidden
 // arrow and locator dot need a helper to restore the user's cursor on exit.
 struct Mailbox {
@@ -44,7 +48,7 @@ class Sender {
         if (!channel.process || WaitForSingleObject(channel.process,0)!=WAIT_OBJECT_0) return;
         // The guard may have been killed independently of the desktop. Its
         // saved handles died with it. Reapply the user's current scheme once.
-        if (channel.data->replaced && !SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0)) return;
+        if (channel.data->replaced && !reloadScheme()) return;
         CloseHandle(channel.process);
         channel.process=nullptr;
     }
@@ -65,8 +69,11 @@ public:
     ~Sender() {
         if (!channel.process) return;
         set(-1);
-        if(channel.process) WaitForSingleObject(channel.process, 1000);
-        checkGuard();
+        if (!channel.process) return;
+        // A hung guard cannot acknowledge shutdown. Do not leave its hidden
+        // arrow installed while the desktop exits.
+        WaitForSingleObject(channel.process,1000);
+        if (channel.data->replaced) reloadScheme();
     }
     void set(int mode) {
         checkGuard();
@@ -79,6 +86,15 @@ public:
 
 inline int cursorSize() { return std::clamp(GetSystemMetrics(SM_CXCURSOR),16,640); }
 
+inline void paintCursor(DWORD* bits,int side,int style) {
+    const int center=side/2;
+    std::fill_n(bits,side*side,0u);
+    if (style==2) for (int j=-4;j<=4;++j) for (int i=-4;i<=4;++i) {
+        int d=i*i+j*j;
+        if (d<=16) bits[(center+j)*side+center+i]=d<=9 ? 0xff191919u : 0xffffffffu;
+    }
+}
+
 inline HCURSOR makeCursor(int style) {
     if (style!=1 && style!=2) return nullptr;
     const int side=cursorSize(),center=side/2;
@@ -87,12 +103,7 @@ inline HCURSOR makeCursor(int style) {
     void* data{};
     HBITMAP color=CreateDIBSection(nullptr,&spec,DIB_RGB_COLORS,&data,nullptr,0);
     if (!color) return nullptr;
-    auto bits=static_cast<DWORD*>(data);
-    std::fill_n(bits,side*side,0u);
-    if (style==2) for (int j=-4;j<=4;++j) for (int i=-4;i<=4;++i) {
-        int d=i*i+j*j;
-        if (d<=16) bits[(center+j)*side+center+i]=d<=9 ? 0xff191919u : 0xffffffffu;
-    }
+    paintCursor(static_cast<DWORD*>(data),side,style);
     ICONINFO icon{};
     icon.hbmColor=color;
     icon.xHotspot=icon.yHotspot=center;
@@ -102,6 +113,38 @@ inline HCURSOR makeCursor(int style) {
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
     DeleteObject(color);
     return result;
+}
+
+// If both processes were killed, IDC_ARROW itself may still be our blank
+// cursor or dot. Never use the hotspot alone to identify a custom cursor.
+inline bool matchesReplacement(const ICONINFO& icon) {
+    BITMAP color{},mask{};
+    if (!icon.hbmColor || !GetObjectW(icon.hbmColor,sizeof(color),&color) ||
+        !GetObjectW(icon.hbmMask,sizeof(mask),&mask)) return false;
+    const int side=color.bmWidth;
+    if (side<16 || side>640 || color.bmHeight!=side || color.bmBitsPixel!=32 ||
+        icon.xHotspot!=DWORD(side/2) || icon.yHotspot!=DWORD(side/2) ||
+        mask.bmWidth!=side || mask.bmHeight!=side || mask.bmBitsPixel!=1) return false;
+    std::vector<BYTE> bytes(mask.bmWidthBytes*side);
+    if (GetBitmapBits(icon.hbmMask,LONG(bytes.size()),bytes.data())!=LONG(bytes.size())) return false;
+    for (int y=0;y<side;++y) for (int x=0;x<side;++x)
+        if (!(bytes[y*mask.bmWidthBytes+x/8] & (0x80>>(x%8)))) return false;
+    std::vector<DWORD> pixels(side*side),expected(side*side);
+    const LONG size=LONG(pixels.size()*sizeof(DWORD));
+    if (GetBitmapBits(icon.hbmColor,size,pixels.data())!=size) return false;
+    if (pixels==expected) return true;
+    paintCursor(expected.data(),side,2);
+    return pixels==expected;
+}
+
+// Only call while holding the desktop's single-instance gate.
+inline bool recoverOrphan() {
+    ICONINFO icon{};
+    if (!GetIconInfo(LoadCursorW(nullptr,IDC_ARROW),&icon)) return false;
+    const bool ours=matchesReplacement(icon);
+    if (icon.hbmColor) DeleteObject(icon.hbmColor);
+    DeleteObject(icon.hbmMask);
+    return ours && reloadScheme();
 }
 
 struct SavedCursor {
@@ -116,10 +159,11 @@ struct SavedCursor {
         HCURSOR cursor=makeCursor(style);
         return cursor && SetSystemCursor(cursor,32512); // OCR_NORMAL
     }
-    void restore() {
-        if (saved && !SetSystemCursor(saved,32512))
-            SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0);
+    bool restore() {
+        if (!saved) return true;
+        auto cursor=saved;
         saved=nullptr;
+        return SetSystemCursor(cursor,32512) || reloadScheme();
     }
     ~SavedCursor() { restore(); }
 };
@@ -142,7 +186,7 @@ inline int watch(DWORD owner) {
         const bool stale=age>=1800;
         timeout=!mode ? INFINITE : stale ? 175 : 1800-age;
         if (!mode || stale) {
-            saved.restore();
+            if (!saved.restore()) return 1; // Keep replaced set for the parent to retry.
             InterlockedExchange(&m.replaced,0);
             applied=0;
         } else if (mode!=applied) {
@@ -151,7 +195,7 @@ inline int watch(DWORD owner) {
             applied=mode;
         }
     }
-    saved.restore();
+    if (!saved.restore()) return 1;
     InterlockedExchange(&m.replaced,0);
     return 0;
 }

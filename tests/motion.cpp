@@ -60,7 +60,7 @@ static void overlays() {
         CHECK(!before[ImpactL] && !before[ImpactR]);
         auto hit=sampleClip(Gait::Cat,clip,hitTime,layers.heading);
         auto live=compose(Gait::Cat,gait,layers,contact);
-        CHECK(live[ImpactL]==bool(mask&1) && live[ImpactR]==bool(mask&2));
+        CHECK(live[ImpactL]==((mask&1) ? 1.0 : 0.0) && live[ImpactR]==((mask&2) ? 1.0 : 0.0));
         CHECK(contact.leftX==hit[FL] && contact.leftZ==hit[FL+2]);
         CHECK(contact.rightX==hit[FR] && contact.rightZ==hit[FR+2]);
     }

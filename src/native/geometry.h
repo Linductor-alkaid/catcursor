@@ -1,7 +1,9 @@
 #pragma once
+#include "pose.h"
 #include <vector>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 
 struct plutovg_canvas;
 namespace cat {
@@ -9,15 +11,29 @@ using Path=std::vector<double>;
 using Paths=std::vector<Path>;
 struct Part { int part,a,b,rim; };
 struct GridBox { int x0,y0,x1,y1; };
-// Native kernels for the archived rig. Member names mirror typed arrays and
-// constants of the same name in rig.js for numerical comparison.
+// Per-canvas working set: no pixel loops retain pointers into the script heap.
 struct Geometry {
-    double *kA,*PA,*Uq,*pq,*Pq,*wq,*Bq,*$q,*xq,*RA,*rV,*lV,*RV,*eV,*MV,*M,*depthVar;
-    double *hA,*d,*DA,*n,*Y,*s,*q,*V,*r,*g,*C,*w;
-    uint8_t* t;
+    static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
+    static constexpr int maxSamples=150;
+    static constexpr std::size_t poseSize=160, faceSize=30;
+    Geometry();
+    void solve(double* data);
+    void samples(const double* data,std::size_t count,bool hi);
+    void project(double scale);
+    Pose pose{};
+    Anatomy anatomy{};
+    Skeleton skeleton{};
+    using Values=std::array<double,maxSamples>;
+    Values kA,PA,Uq,pq,Pq,wq,Bq,xy,xq,lV,RV,eV,MV,M,depthVar,hA,d,DA,n,Y,s;
+    std::array<double,l> q,V;
+    std::array<double,maxSamples*l> r,g,C,w;
+    std::array<uint8_t,maxSamples> t;
     int Z=0;
     std::vector<Part> IA;
-    static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
+    struct ShadowPiece { int a,b; double center; };
+    std::vector<ShadowPiece> shadowPieces;
+    std::vector<float> grid;
+    std::vector<int32_t> edges;
     static constexpr double B=0.374606593415912, VA=0.9271838545667874;
     int FA=0,pA=0;
     double mq=0,qV=0,uq=1;
@@ -33,9 +49,14 @@ struct Geometry {
     void Xq(float* dest,int passes,GridBox box);
     GridBox Zq(int part) const;
     Paths zq(const float* src,double level,int passes,GridBox box);
+    static constexpr int markingStride=11;
+    void marking(plutovg_canvas* canvas,const double* data,int count) const;
+    void face(plutovg_canvas* canvas,const double* data,double scale) const;
+    void stripes(plutovg_canvas* canvas,bool hi,double spinner) const;
     void rim(plutovg_canvas* canvas,double scale);
     double hq(double x,double y,int mask,double cutoff=1e9) const;
     void shadow(plutovg_canvas* canvas,double alpha,double scale,double x,double z,bool hi);
     void vq(int step);
 };
+void drawYarn(plutovg_canvas* canvas,const double* data);
 } // namespace cat

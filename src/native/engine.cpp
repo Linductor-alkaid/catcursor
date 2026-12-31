@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "canvas.h"
+#include "motion_bridge.h"
 #include "rig.h"
 #include "eui/audio.h"
 #include <algorithm>
@@ -102,6 +103,7 @@ struct Rig {
     std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime{JS_NewRuntime(),JS_FreeRuntime};
     std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context{nullptr,JS_FreeContext};
     std::unique_ptr<Canvas> canvas;
+    std::unique_ptr<MotionBridge> motion;
     JSValue dispatch=JS_UNDEFINED;
 
     void check(JSValue v) {
@@ -128,12 +130,13 @@ struct Rig {
         auto* ctx=context.get();
         if(!ctx) throw std::bad_alloc();
         canvas=std::make_unique<Canvas>(ctx);
+        motion=std::make_unique<MotionBridge>(ctx);
         auto factory=JS_Eval(ctx,reinterpret_cast<const char*>(catRig),sizeof(catRig)-1,
                              "CatCursor",JS_EVAL_TYPE_GLOBAL);
         check(factory);
         JSValue args[]={JS_NewArrayBuffer(ctx,reinterpret_cast<uint8_t*>(result),sizeof(result),
-                                        0,nullptr,nullptr,false),canvas->object()};
-        dispatch=JS_Call(ctx,factory,JS_UNDEFINED,2,args);
+                                        0,nullptr,nullptr,false),canvas->object(),motion->object()};
+        dispatch=JS_Call(ctx,factory,JS_UNDEFINED,3,args);
         JS_FreeValue(ctx,args[0]);
         JS_FreeValue(ctx,factory);
         check(dispatch);

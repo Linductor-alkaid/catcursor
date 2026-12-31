@@ -31,7 +31,7 @@ void Geometry::bA(float* dest, int first, int last, int step, double smooth, dou
     const double cx = (kA[first] + kA[last]) / 2;
     const double cy = (PA[first] + PA[last]) / 2;
     const auto radius = [&](int i) {
-        return std::sqrt(std::max(Bq[i], xq[i]) + std::abs($q[i]));
+        return std::sqrt(std::max(Bq[i], xq[i]) + std::abs(xy[i]));
     };
     const double bound = std::max(radius(first), radius(last)) +
         std::hypot(kA[first]-kA[last], PA[first]-PA[last]) / 2 - shrink;

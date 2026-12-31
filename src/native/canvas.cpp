@@ -134,8 +134,7 @@ struct Canvas::State {
 
     Geometry geo{};
 
-    // The rig closure holds all buffers until drawing has finished. Validate
-    // bounds when binding arrays, before entering any unchecked pixel loop.
+    // Borrow the script buffer only for the duration of a synchronous call.
     template<class T>
     static T* buffer(JSContext* ctx, JSValueConst v, size_t count) {
         size_t bytes=0;
@@ -159,55 +158,44 @@ struct Canvas::State {
         try {
             switch(magic&15) {
             case 0: {
-                if(argc!=32) throw std::runtime_error("Missing samples");
-                g.Z=index(0);
-                if(g.Z<1 || g.Z>150) throw std::runtime_error("Invalid sample count");
-                double** dest[]={&g.kA,&g.PA,&g.Uq,&g.pq,&g.Pq,&g.wq,&g.Bq,&g.$q,&g.xq,
-                    &g.RA,&g.rV,&g.lV,&g.RV,&g.eV,&g.MV,&g.M,&g.depthVar,
-                    &g.hA,&g.d,&g.DA,&g.n,&g.Y,&g.s,&g.q,&g.V,&g.r,&g.g,&g.C,&g.w};
-                for(int i=0;i<29;i++)
-                    *dest[i]=buffer<double>(ctx,argv[2+i],i<23?g.Z:i<25?g.l:g.Z*g.l);
-                g.t=buffer<uint8_t>(ctx,argv[31],g.Z);
-                auto get=[&](JSValueConst item,const char* name) {
-                    int n=0;
-                    auto v=JS_GetPropertyStr(ctx,item,name);
-                    JS_ToInt32(ctx,&n,v);
-                    JS_FreeValue(ctx,v);
-                    return n;
-                };
-                g.IA.clear();
-                int count=get(argv[1],"length");
-                for(int i=0;i<count;++i) {
-                    auto obj=JS_GetPropertyUint32(ctx,argv[1],i);
-                    Part p{get(obj,"part"),get(obj,"a"),get(obj,"b"),get(obj,"rim")};
-                    JS_FreeValue(ctx,obj);
-                    if(p.part<0 || p.part>=9 || p.a<0 || p.b>=g.Z || p.b<p.a)
-                        throw std::runtime_error("Invalid rig segment");
-                    g.IA.push_back(p);
-                }
+                if(argc!=3) throw std::runtime_error("Missing shape data");
+                double count=number(1);
+                if(count<0 || count>2048 || count!=std::floor(count)) throw std::runtime_error("Invalid shape size");
+                g.samples(buffer<double>(ctx,argv[0],size_t(count)),size_t(count),number(2)!=0);
                 break;
             }
-            case 1: g.vq(index(0)); break;
+            case 1:
+                if(argc!=1) throw std::runtime_error("Missing pose");
+                g.solve(buffer<double>(ctx,argv[0],Geometry::poseSize));
+                break;
             case 2: return JS_NewFloat64(ctx,g.hq(number(0),number(1),index(2)));
             case 3: g.shadow(canvas,number(0),number(1),number(2),number(3),index(4)!=0); break;
-            case 4: {
-                if(argc!=29) throw std::runtime_error("Missing field data");
-                g.FA=index(0); g.pA=index(1); g.mq=number(2); g.qV=number(3); g.uq=number(4);
-                g.tipLX=number(5); g.tipLY=number(6); g.tipRX=number(7); g.tipRY=number(8);
-                if(g.FA<1 || g.pA<1 || g.FA>4096 || g.pA>4096)
-                    throw std::runtime_error("Invalid field size");
-                size_t count=size_t(g.FA)*g.pA;
-                g.xA=buffer<float>(ctx,argv[16],count);
-                g.eA=buffer<float>(ctx,argv[17],count);
-                g.yA=buffer<float>(ctx,argv[18],count);
-                g.tq=buffer<int32_t>(ctx,argv[19],count*2);
-                for(int i=0;i<9;++i) g.j[i]=buffer<float>(ctx,argv[20+i],count);
-                g.field(index(9),number(10),number(11),number(12),number(13),index(14),number(15));
+            case 4:
+                g.tipLX=number(1); g.tipLY=number(2); g.tipRX=number(3); g.tipRY=number(4);
+                g.project(number(0));
                 break;
-            }
             case 5:
                 plutovg_canvas_set_color(canvas,&state->colors.back().fill);
                 g.rim(canvas,number(0));
+                break;
+            case 7:
+                plutovg_canvas_set_color(canvas,&state->colors.back().fill);
+                g.stripes(canvas,number(0)!=0,number(1));
+                break;
+            case 10: {
+                if(argc!=2) throw std::runtime_error("Missing marking data");
+                double count=number(1);
+                if(count<1 || count>32 || count!=std::floor(count)) throw std::runtime_error("Invalid marking size");
+                g.marking(canvas,buffer<double>(ctx,argv[0],size_t(count)*Geometry::markingStride),int(count));
+                break;
+            }
+            case 9:
+                if(argc!=2) throw std::runtime_error("Missing facial pose");
+                g.face(canvas,buffer<double>(ctx,argv[0],Geometry::faceSize),number(1));
+                break;
+            case 8:
+                if(argc!=1) throw std::runtime_error("Missing yarn data");
+                drawYarn(canvas,buffer<double>(ctx,argv[0],43));
                 break;
             case 6: {
                 const auto paths=g.zq(g.xA,number(0),index(1),{0,0,g.FA-1,g.pA-1});
@@ -230,8 +218,8 @@ struct Canvas::State {
         } catch(const std::exception& error) { return JS_ThrowInternalError(ctx,"%s",error.what()); }
     }
     void bindKernels(JSClassID id) {
-        const char* funcs[]={"samples","project","depth","shadow","field","rim","contour"};
-        for(int i=0;i<7;++i)
+        const char* funcs[]={"samples","solve","depth","shadow","field","rim","contour","stripes","yarn","face","marking"};
+        for(int i=0;i<int(std::size(funcs));++i)
             JS_SetPropertyStr(ctx,obj,funcs[i],JS_NewCFunctionMagic(ctx,kernel,funcs[i],0,
                               JS_CFUNC_generic_magic,(id<<4)|i));
     }

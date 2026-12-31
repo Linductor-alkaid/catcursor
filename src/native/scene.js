@@ -1,9 +1,9 @@
 // Cat Cursor by Bitan Paul, https://cat-cursor-xi.vercel.app/
 // Local inputs and canvas dispatch for the original controller and yarn physics.
 // A separate closure per Engine keeps controls, contacts and clocks isolated.
-(function (buffer, canvas) {
+(function (buffer, canvas, motion) {
   "use strict";
-  const { CatRig, CatClips, CatController } = createRig(canvas);
+  const { CatRig, CatClips, CatController } = createRig(canvas, motion);
   const out = new Float64Array(buffer);
   const B = 2 * Math.PI,
     VA = Math.sin(CatRig.ELEVATION),
@@ -252,24 +252,6 @@
           },
           e = { x0: 0, x1: 1, z0: 0, z1: 1 };
         let a = !1;
-        const c = [];
-        for (let E = 0; E < 3; E++)
-          for (const S of [1, -1])
-            for (let U = -2; U <= 2; U++) {
-              const m = (E + 1) % 3,
-                D = U * 0.27,
-                u = Math.sqrt(1 - D * D),
-                k = [];
-              for (let f = -9; f <= 9; f++) {
-                const v = (f / 9) * 0.86,
-                  BA = [0, 0, 0];
-                ((BA[m] = D),
-                  (BA[E] = S * u * Math.cos(v)),
-                  (BA[3 - E - m] = u * Math.sin(v)),
-                  Math.abs(BA[E]) >= Math.max(Math.abs(BA[m]), Math.abs(BA[3 - E - m])) - 0.03 && k.push(BA));
-              }
-              k.length > 1 && c.push(k);
-            }
         function h(E, S, U, m, D, u) {
           ((A.r = 17 * D), u && ((a = !1), (A.tail = []), (A.vx = A.vz = A.vy = A.y = 0)));
           const k = A.r + 8;
@@ -372,67 +354,15 @@
             ((D = v.x), (u = v.z), (k = A.r * 0.24));
           }
         }
-        function W(E, S) {
-          (E.beginPath(), E.moveTo(S[0].x, S[0].y));
-          for (let m = 1; m < S.length - 1; m++)
-            E.quadraticCurveTo(S[m].x, S[m].y, (S[m].x + S[m + 1].x) / 2, (S[m].y + S[m + 1].y) / 2);
-          const U = S[S.length - 1];
-          E.lineTo(U.x, U.y);
-        }
         const b = () => ({ x: A.x, y: A.z * VA - (A.y + A.r) * z });
-        function qA(E) {
-          const S = A.r,
-            U = A.x + S * 0.5 + A.y * 0.34,
-            m = A.z * VA + S * 0.1 + A.y * 0.08;
-          E.fillStyle = "rgba(0,0,0,.03)";
-          for (let D = 0; D < 6; D++) {
-            const u = S * (1.22 - D * 0.12);
-            (E.beginPath(), E.ellipse(U, m, u, u * VA), E.fill());
-          }
-        }
+        // Center, radius, rotation, then the fifteen world-space string points.
+        const yarnPose = new Float64Array(4 + 9 + 15 * 2);
         function drawYarn() {
-          const E = canvas,
-            S = A.r,
-            U = b();
-          (E.save(), (E.lineCap = E.lineJoin = "round"), qA(E));
-          const m = [{ x: A.x, y: A.z * VA - 2 }].concat(A.tail.map((u) => ({ x: u.x, y: u.z * VA - 1.5 })));
-          (W(E, m),
-            (E.strokeStyle = "#F6F6F3"),
-            (E.lineWidth = S * 0.135 + 5),
-            E.stroke(),
-            E.beginPath(),
-            E.arc(U.x, U.y, S + 3.4, 0, B),
-            (E.fillStyle = "#F6F6F3"),
-            E.fill(),
-            W(E, m),
-            (E.strokeStyle = "#E9B53A"),
-            (E.lineWidth = S * 0.135),
-            E.stroke(),
-            E.beginPath(),
-            E.arc(U.x, U.y, S, 0, B),
-            (E.fillStyle = "#E9B53A"),
-            E.fill(),
-            E.clip(),
-            (E.strokeStyle = "#B98717"),
-            (E.lineWidth = Math.max(1.3, S * 0.085)),
-            E.beginPath());
-          const D = A.m;
-          for (const u of c) {
-            let k = !1;
-            for (const f of u) {
-              const v = D[0] * f[0] + D[1] * f[1] + D[2] * f[2],
-                BA = D[3] * f[0] + D[4] * f[1] + D[5] * f[2],
-                uA = D[6] * f[0] + D[7] * f[1] + D[8] * f[2];
-              if (uA * z + BA * VA < 0) {
-                k = !1;
-                continue;
-              }
-              const AA = U.x + v * S,
-                N = U.y + (uA * VA - BA * z) * S;
-              (k ? E.lineTo(AA, N) : E.moveTo(AA, N), (k = !0));
-            }
-          }
-          (E.stroke(), E.restore());
+          yarnPose[0] = A.x; yarnPose[1] = A.y; yarnPose[2] = A.z; yarnPose[3] = A.r;
+          yarnPose.set(A.m, 4);
+          let i = 13;
+          for (const point of A.tail) { yarnPose[i++] = point.x; yarnPose[i++] = point.z; }
+          canvas.yarn(yarnPose.buffer);
         }
         return { b: A, bounds: h, push: T, step: iA, carry: R, center: b, drawYarn };
       })(),

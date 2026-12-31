@@ -229,7 +229,11 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。QuickJS-NG 和 PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_QUICKJS` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
 
-[rig.js](src/native/rig.js) 保留原作的姿态、骨骼、动作和控制器，[scene.js](src/native/scene.js) 处理输入、毛线球物理、抓取和音效事件。CMake 将这两个脚本嵌入原生引擎。静态链接的 QuickJS-NG 0.19.0 执行动作逻辑并发出绘图指令，不加载网页、文件系统或网络模块。Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
+[motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。[pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[markings.cpp](src/native/markings.cpp) 生成犬类耳朵、口鼻、爪和尾部等色块的轮廓。橘猫条纹和毛线球分别由 [stripes.cpp](src/native/stripes.cpp) 和 [yarn.cpp](src/native/yarn.cpp) 绘制。
+
+引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留动作定义、控制器、步态与落脚调整、物种特有造型和绘制顺序和特效，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、毛线球物理、抓取和音效事件。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
+
+Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
 共享动画引擎、Windows 宿主和 Studio 在 [src/native/](src/native/)，Linux 宿主在 [src/linux/](src/linux/)，GNOME Shell 扩展在 [gnome/](gnome/)。Linux 桌面程序与 Studio 共用私有库 `libcatcursor_engine.so`，日常跟随不启动 Studio。Linux 宿主接收 X11 事件或通过私有管道接收 GNOME 扩展的事件，随后直接调用 C++ 引擎。
 
@@ -261,12 +265,32 @@ CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
+- CTest 的 `motion` 直接检查 C++ 的冲击关键帧、部件延时、跨角度混合、镜像及过渡中断，无需创建脚本场景。
 - CTest 的 `native_only` 检查桌面程序和 Studio：Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
 - `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，并确认跟随模式未启动 Studio 或加载 WebKit。
 - `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、是否引入浏览器依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 
 [Build installers 打包示例](packaging/installers.yml.example) 包含 Windows x64 离线安装器、免安装 ZIP 和 Ubuntu 22.04 / 24.04 的 `.deb` 构建与文件检查。本仓库未启用该工作流。示例中由标签触发的任务还会发布构建产物，请遵循下方许可，勿对外分发原作素材。
+
+### 动画逐像素对照与性能回归（Linux）
+
+用同一台机器、同一编译器和 Release 配置构建两版引擎。下面以迁移前的 `f1c873c` 为基线，从仓库根目录运行；已有基线库时可跳过前两步，直接传入其所在目录。两版 `libcatcursor_engine.so` 的 C++ ABI 必须兼容。
+
+```bash
+git worktree add --detach .cache/animation/reference f1c873c
+(cd .cache/animation/reference && ./build.sh)
+./build.sh
+cmake --build .cache/native-linux --target cat_replay
+python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips
+```
+
+- 同一回放程序分别加载两版库，向 7 个角色输入固定时间步、指针轨迹、拖拽、点击和 11 种互动，覆盖 100%、150%、200% 屏幕缩放。每个角色另有 320 帧连续操作，覆盖拍爪连击、滚轮、加载、拖放、休息与唤醒。逐帧比较位置、动作状态、毛线轨迹、图层边界和完整 BGRA 字节，任一差异即失败。
+- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。
+- 对照通过后，固定在同一逻辑 CPU 上，两版进程在每批开始前同步，依次运行同一小段操作（4 帧移动、6 帧互动或 320 帧仅更新），按角色和轮次交换先后顺序，通信不计时。每轮普通 742 帧、高精度 140 帧，整帧耗时包含输入处理、动画更新及宠物与毛线球绘制。不计初始化、预热、像素对照、图鉴和系统合成。另将连续操作重复 3 次（每轮 6,720 帧），只计输入与 `Engine::tick`，不调用绘制，不计入整帧合计。
+- 默认 5 轮，普通、高精度、整帧合计和仅更新四项都须每帧平均耗时的轮间中位数下降且过半轮次更快，否则返回非零。可用 `--cpu` 指定核心、`--rounds` 增加轮次。分阶段迁移时，先备份上阶段通过验收的库并将其作为第一个参数，再单独与迁移前基线比较。
+
+直接与 `f1c873c` 比较测得的是整版收益，包含光栅优化。要单独评估去 JS 的收益，另建对照库：保留基线的两个脚本及绑定，只同步 PlutoVG 的 `PVG_FT_MINIMUM_POOL_SIZE=65536`、[shadow.cpp](src/native/shadow.cpp) 的阴影片段排序和对应的 `ShadowPiece` 缓冲区（旧版的 `xy` 数组名为 `$q`），再将对照库目录作为脚本的第一个参数。
 
 ## 原作、来源与许可
 

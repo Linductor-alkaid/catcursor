@@ -73,6 +73,11 @@ set(PLUTOVG_BUILD_EXAMPLES OFF CACHE BOOL "")
 set(PLUTOVG_ENABLE_IMAGE_WRITE OFF CACHE BOOL "")
 set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON CACHE BOOL "")
 add_subdirectory("${plutovg_SOURCE_DIR}" "${plutovg_BINARY_DIR}" EXCLUDE_FROM_ALL)
+# Dense, overlapping shadow paths exhaust the default 8 KiB cell pool. Give
+# the scan converter more stack space to avoid decomposing the same outlines
+# again for every narrow band. This changes neither coverage nor precision.
+target_compile_definitions(plutovg PRIVATE PVG_FT_MINIMUM_POOL_SIZE=65536)
+
 # Embed the two headless scripts as UTF-8 bytes. Keep lines short for MSVC.
 set(script_bytes "")
 string(REPEAT "........" 16 line)
@@ -86,8 +91,17 @@ foreach(script rig scene)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
     CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
+set(animation_sources ${native}/motion.cpp ${native}/motion_bridge.cpp
+    ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
+    ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp)
 add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp
-    ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
+    ${animation_sources} ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
+# Match the separate binary64 multiply/add operations in the reference rig.
+if(MSVC)
+    set_source_files_properties(${animation_sources} PROPERTIES COMPILE_OPTIONS /fp:precise)
+else()
+    set_source_files_properties(${animation_sources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 target_include_directories(cat_engine PUBLIC ${native} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(cat_engine PRIVATE eui::neo cat_script plutovg eui_zlib)
 if(engine_type STREQUAL "SHARED")
@@ -147,6 +161,13 @@ if(WIN32)
     add_test(NAME tray COMMAND tray_test)
     set_tests_properties(tray PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(cat_replay EXCLUDE_FROM_ALL tests/replay.cpp)
+    target_link_libraries(cat_replay PRIVATE cat_engine)
+endif()
+add_executable(motion_test tests/motion.cpp)
+target_link_libraries(motion_test PRIVATE cat_engine)
+add_test(NAME motion COMMAND motion_test)
 add_executable(cat_test tests/native.cpp)
 target_link_libraries(cat_test PRIVATE cat_engine)
 add_test(NAME engine COMMAND cat_test)

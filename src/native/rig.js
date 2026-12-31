@@ -1,52 +1,21 @@
 // Cat Cursor by Bitan Paul, https://cat-cursor-xi.vercel.app/
 // Pose, rig, species, clips and controller adapted from the v0.3.7 archive.
-// The native canvas provides projection, shadow, field and contour operations.
+// Native kernels solve the skeleton, project shapes and draw the field, shadow and tabby markings.
 // This code runs in its own QuickJS context. See README.md for provenance.
 // The engine supplies one PlutoVG binding for geometry and drawing. Keep all
 // rig state private to this scene instead of publishing globals.
-function createRig(__rig) {
+function createRig(__rig, motion) {
   "use strict";
   const modules = {};
   ((function (UA) {
-    const Kq = Math.PI / 180,
-      aV = () => ({
-        root: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, pivotY: 0, squash: 1 },
-        pelvis: { x: 0, y: 25, z: -15, roll: 0 },
-        chest: { x: 0, y: 27, z: 13, roll: 0 },
-        head: { x: 0, y: 50, z: 22, yaw: 0, pitch: 0, roll: 0 },
-        earL: { pitch: 0, splay: 0 },
-        earR: { pitch: 0, splay: 0 },
-        legFL: { x: 10, y: 0, z: 17, curl: 0 },
-        legFR: { x: -10, y: 0, z: 17, curl: 0 },
-        legBL: { x: 10, y: 0, z: -17, curl: 0 },
-        legBR: { x: -10, y: 0, z: -17, curl: 0 },
-        tail: { lift: 35 * Kq, side: 0, curlUp: 40 * Kq, curlSide: 0, wave: 0, phase: 0, ground: 1 },
-        eyes: { open: 1, lookX: 0, lookY: 0, happy: 0, dizzy: 0, phase: 0 },
-        mouth: { open: 0 },
-        spinner: { alpha: 0, phase: 0 },
-        shadow: { alpha: 1, scale: 1 },
-        fx: { zzz: 0, hearts: 0, stars: 0, impactL: 0, impactR: 0, purr: 0, meow: 0, loud: 1, boil: 0, phase: 0 },
-      }),
-      B = new Set(["root.yaw", "root.roll", "root.pitch", "head.yaw", "tail.phase"]),
-      VA = (qq, QA) => {
-        for (const lA in QA) qq[lA] && Object.assign(qq[lA], QA[lA]);
-        return qq;
-      },
-      z = (qq) => VA(aV(), qq || {}),
-      rA = (qq) => Math.atan2(Math.sin(qq), Math.cos(qq)),
-      aq = (qq, QA, lA) => {
-        const $A = {};
-        for (const JA in qq) {
-          $A[JA] = {};
-          for (const OA in qq[JA]) {
-            const jA = qq[JA][OA],
-              Gq = QA[JA][OA];
-            $A[JA][OA] = B.has(JA + "." + OA) ? jA + rA(Gq - jA) * lA : jA + (Gq - jA) * lA;
-          }
-        }
-        return $A;
-      };
-    UA.CatPose = { rest: aV, make: z, merge: VA, lerp: aq, wrap: rA, DEG: Kq };
+    function merge(pose, overrides) {
+      for (const group in overrides) if (pose[group]) Object.assign(pose[group], overrides[group]);
+      return pose;
+    }
+    UA.CatPose = {
+      make: (overrides) => merge(motion.rest(), overrides), merge,
+      wrap: (angle) => Math.atan2(Math.sin(angle), Math.cos(angle)), DEG: Math.PI / 180,
+    };
   })(modules),
     (function (UA) {
       "use strict";
@@ -134,7 +103,6 @@ function createRig(__rig) {
           },
           earMelt: 2,
           word: "MEOW",
-          eyes: !0,
           mouth: !0,
         },
         DV = { cat: yq };
@@ -185,1050 +153,117 @@ function createRig(__rig) {
           return tA(o.x * F + X.x * J + Q.x * G, o.y * F + X.y * J + Q.y * G, o.z * F + X.z * J + Q.z * G);
         },
         Tq = (o) => ({ x: o.x, y: o.z * B - o.y * VA, depth: o.z * VA + o.y * B });
-      function gV(o) {
-        const Q = cq(o.squash == null ? 1 : o.squash, 0.4, 2),
-          y = 1 / aq(Q),
-          F = o.pivotY || 0,
-          J = rA(o.yaw),
-          G = z(o.yaw),
-          X = rA(o.pitch),
-          A = z(o.pitch),
-          e = rA(o.roll),
-          a = z(o.roll),
-          c = (p, T, R) => {
-            const iA = p * e - T * a,
-              W = p * a + T * e,
-              b = W * X - R * A,
-              qA = W * A + R * X;
-            return tA(iA * J + qA * G, b, -iA * G + qA * J);
-          },
-          h = {
-            lift: 0,
-            kx: y,
-            sq: Q,
-            dir: (p) => c(p.x, p.y, p.z),
-            vec: (p) => c(p.x * y, p.y * Q, p.z * y),
-            pt: (p) => {
-              const T = c(p.x * y, p.y * Q - F, p.z * y);
-              return tA(T.x + o.x, T.y + F + o.y + h.lift, T.z + o.z);
-            },
-          };
-        return h;
-      }
-      function uV(o, Q, y, F, J) {
-        let G = wA(Q, o),
-          X = tV(G);
-        const A = (y + F) * 0.985;
-        let e = Q;
-        if (X > A) {
-          const R = QA(X / A, 1.7);
-          ((y *= R), (F *= R), X > A * 1.7 && ((e = Qq(o, G, (A * 1.7) / X)), (G = wA(e, o)), (X = A * 1.7)));
-        }
-        const a = fq(G, tA(0, -1, 0)),
-          c = lA(X, qq(y - F) + 0.5);
-        let h = Qq(J, a, -Wq(J, a));
-        (tV(h) < 0.05 && (h = Qq(tA(0, 1, 0), a, -a.y)), (h = fq(h, tA(0, 1, 0))));
-        const p = cq((y * y - F * F + c * c) / (2 * c), -y, y),
-          T = aq(lA(0, y * y - p * p));
-        return { knee: Qq(Qq(o, a, p), h, T), paw: e };
-      }
-      function cA(o) {
-        const Q = o,
-          y = gV(Q.root),
-          F = tA(Q.pelvis.x, Q.pelvis.y, Q.pelvis.z),
-          J = tA(Q.chest.x, Q.chest.y, Q.chest.z),
-          G = wA(J, F),
-          X = fq(G),
-          A = tV(G),
-          e = HA(X.y, 0.05, 0.85),
-          a = fq(tA(G.x, 0, lA(G.z, -6) + 9 + 6 * e)),
-          c = tA(a.z, 0, -a.x),
-          h = (Yq, CA, sq, Vq, Mq, Jq) => {
-            const sV = rA(Jq),
-              CV = z(Jq),
-              cV = CA * sq,
-              UV = -Vq,
-              dV = cV * sV - UV * CV,
-              GV = cV * CV + UV * sV;
-            return Qq(Qq(tA(Yq.x, Yq.y + GV, Yq.z), c, dV), a, Mq);
-          };
-        let p = tA(-a.x * e, 1 - e, -a.z * e);
-        p = fq(Qq(p, X, -Wq(p, X)), tA(0, 1, 0));
-        const T = cq(1.5 + (28 - A) * 0.35, -2, 7),
-          R = Qq(Oq(F, J, 0.5), p, T),
-          iA = 8 - QA(y.pt(F).y - Q.root.y, y.pt(J).y - Q.root.y);
-        y.lift = lA(0, iA);
-        const W = Q.head,
-          b = rA(W.yaw),
-          qA = z(W.yaw),
-          i = rA(W.pitch),
-          I = z(W.pitch),
-          E = rA(W.roll),
-          S = z(W.roll),
-          U = (Yq, CA, sq) => {
-            const Vq = Yq * E - CA * S,
-              Mq = Yq * S + CA * E,
-              Jq = Mq * i - sq * I,
-              sV = Mq * I + sq * i;
-            return tA(Vq * b + sV * qA, Jq, -Vq * qA + sV * b);
-          },
-          m = Eq.head,
-          D = y.vec(U(m, 0, 0)),
-          u = y.vec(U(0, m, 0)),
-          k = y.vec(U(0, 0, m)),
-          f = y.pt(Oq(J, tA(W.x, W.y, W.z), Eq.headPull)),
-          v = fA.skull,
-          BA = JA(D.y * v[0], u.y * v[1], k.y * v[2]);
-        f.y += lA(0, BA - (f.y - Q.root.y));
-        const uA = (Yq, CA, sq) =>
-            tA(
-              f.x + D.x * Yq + u.x * CA + k.x * sq,
-              f.y + D.y * Yq + u.y * CA + k.y * sq,
-              f.z + D.z * Yq + u.z * CA + k.z * sq,
-            ),
-          AA = {},
-          N = (Yq, CA, sq, Vq) => {
-            const Mq = sq
-                ? h(J, CA, 8.6, 5 + 1 * e, 1 + 9.5 * e, Q.chest.roll || 0)
-                : h(F, CA, 9.2 + 2 * e, 5 - 4 * e, 2.5 * e, Q.pelvis.roll || 0),
-              Jq = HA(Vq.y, 4, 16),
-              sV = cq(Vq.curl || 0, 0, 1),
-              CV = fq(Qq(tA(0.1 * CA, 0, 1), a, 0.6)),
-              cV = tA(Vq.x, Vq.y + 4.6, Vq.z),
-              UV = fq(wA(cV, Mq), tA(0, -1, 0)),
-              dV = wV(UV, c),
-              GV = sq ? -1 : 1,
-              FV = Qq(
-                Qq(tA(dV.x * GV, dV.y * GV, dV.z * GV), sq ? tA(0, 1, 0) : a, 0.7 * GV * Wq(UV, c) ** 2),
-                c,
-                0.28 * CA,
-              ),
-              KV = sq ? uV(Mq, cV, fA.upper, fA.fore, FV) : uV(Mq, cV, fA.thigh, fA.shin, FV),
-              LV = fq(Qq(fq(wA(KV.paw, KV.knee), tA(0, -1, 0)), a, sq ? 0.9 : 0));
-            let fV = fq(Oq(CV, LV, Jq * 0.85), CV);
-            fV = fq(Oq(fV, tA(0, -1, -0.25), sV * 0.8), CV);
-            const TV = Qq(KV.paw, fV, 1.8);
-            ((TV.y -= 0.2),
-              (AA[Yq] = {
-                hip: y.pt(Mq),
-                knee: y.pt(KV.knee),
-                paw: y.pt(KV.paw),
-                foot: y.pt(TV),
-                toe: y.pt(Qq(TV, fV, 6.5)),
-                dir: fV,
-                _side: CA,
-                _front: sq,
-                floor: y.pt(tA(Vq.x, Vq.y, Vq.z)),
-              }));
-          };
-        (N("legFL", 1, !0, Q.legFL),
-          N("legFR", -1, !0, Q.legFR),
-          N("legBL", 1, !1, Q.legBL),
-          N("legBR", -1, !1, Q.legBR));
-        const O = Q.tail,
-          H = fA.tailN,
-          aA = fA.tailLen / H;
-        let MA = tA(-a.x * rA(O.lift), z(O.lift), -a.z * rA(O.lift)),
-          x = tA(a.x * z(O.lift), rA(O.lift), a.z * z(O.lift));
-        ((MA = iV(MA, tA(0, 1, 0), -O.side)), (x = iV(x, tA(0, 1, 0), -O.side)));
-        let gA = Qq(Qq(Qq(F, X, -9 - 1 * e), a, -3 - 7 * e), p, 3 * (1 - e));
-        ((MA = y.dir(MA)), (x = y.dir(x)));
-        const TA = [y.pt(gA)],
-          NA = Q.root.y,
-          Cq = cq(O.ground == null ? 1 : O.ground, 0, 1),
-          K = (Yq) => LA(fA.tailR0, fA.tailR1, Math.pow(Yq / H, 0.9));
-        Cq && (TA[0].y = lA(TA[0].y, LA(TA[0].y, NA + K(0), Cq)));
-        let sA = 0,
-          dA = y.dir(tA(-a.x, 0, -a.z));
-        {
-          const Yq = y.dir(iV(tA(-a.x, 0, -a.z), tA(0, 1, 0), -O.side)),
-            CA = JA(Yq.x, Yq.z);
-          dA = CA > 0.05 ? { x: Yq.x / CA, z: Yq.z / CA } : { x: 0, z: 1 };
-        }
-        for (let Yq = 1; Yq <= H; Yq++) {
-          const CA = wV(x, MA),
-            sq = Yq / H,
-            Vq = (O.wave || 0) * z((O.phase || 0) - 3.6 * sq) * (0.15 + 0.85 * sq),
-            Mq = (O.curlSide || 0) / H + (Vq - sA),
-            Jq = (O.curlUp || 0) / H;
-          sA = Vq;
-          const sV = fq(Qq(Qq(MA, CA, -Math.tan(cq(Mq, -1.2, 1.2))), x, 0)),
-            CV = Qq(tA(sV.x * rA(Jq), sV.y * rA(Jq), sV.z * rA(Jq)), x, z(Jq));
-          ((x = fq(Qq(x, sV, -z(Jq) / lA(0.2, rA(Jq))))), (MA = fq(CV)), (x = fq(Qq(x, MA, -Wq(x, MA)))));
-          const cV = TA[Yq - 1];
-          let UV = Qq(cV, MA, aA);
-          const dV = NA + K(Yq);
-          if (Cq && UV.y < dV) {
-            const GV = UV,
-              FV = x,
-              KV = QA(1, (dV - UV.y) / aA),
-              LV = LA(UV.y, dV, Cq),
-              fV = cq(LV - cV.y, -aA, aA),
-              TV = aq(lA(0.05, aA * aA - fV * fV)),
-              ZV = lA(0, 0.45 - (MA.x * dA.x + MA.z * dA.z));
-            let zV = MA.x + dA.x * ZV,
-              WV = MA.z + dA.z * ZV;
-            const jV = JA(zV, WV);
-            ((zV /= jV),
-              (WV /= jV),
-              (UV = tA(cV.x + zV * TV, LV, cV.z + WV * TV)),
-              (MA = fq(wA(UV, cV))),
-              (x = Qq(x, tA(0, 1, 0), 3 * KV * Cq)),
-              (x = fq(Qq(x, MA, -Wq(x, MA)), tA(0, 1, 0))),
-              Cq < 1 &&
-                ((UV = Oq(GV, UV, Cq)),
-                (MA = fq(wA(UV, cV))),
-                (x = Oq(FV, x, Cq)),
-                (x = fq(Qq(x, MA, -Wq(x, MA)), FV))));
-          }
-          {
-            const GV = JA(MA.x, MA.z),
-              FV = dA.x * (1 - GV) + MA.x,
-              KV = dA.z * (1 - GV) + MA.z,
-              LV = JA(FV, KV) || 1;
-            dA = { x: FV / LV, z: KV / LV };
-          }
-          TA.push(UV);
-        }
-        const $ = { pelvis: y.pt(F), chest: y.pt(J), spine: y.pt(Oq(Oq(F, J, 0.5), R, 0.5)) },
-          KA = Qq(J, X, 6),
-          Dq = tA(KA.x, KA.y, KA.z),
-          bq = Oq(y.pt(Dq), f, 0.45),
-          QV = (Yq, CA) => {
-            if (Eq.ears) {
-              const Mq = Eq.ears(Yq, CA, !1, nq),
-                Jq = Mq[0],
-                sV = Mq[Mq.length - 1];
-              return { tip: uA(Jq.x, Jq.y, Jq.z), base: uA(sV.x, sV.y, sV.z) };
-            }
-            const sq = ZA(Yq, CA, 0),
-              Vq = ZA(Yq, CA, lq.H);
-            return { base: uA(Vq.x, Vq.y, Vq.z), tip: uA(sq.x, sq.y, sq.z) };
-          },
-          hV = {
-            root: tA(Q.root.x, Q.root.y, Q.root.z),
-            pelvis: $.pelvis,
-            spine: $.spine,
-            chest: $.chest,
-            neck: bq,
-            head: f,
-            earL: QV(1, Q.earL),
-            earR: QV(-1, Q.earR),
-            legFL: AA.legFL,
-            legFR: AA.legFR,
-            legBL: AA.legBL,
-            legBR: AA.legBR,
-            tail: TA,
-            headAxes: { x: D, y: u, z: k },
-          };
-        return (
-          hV.tail.forEach((Yq, CA) => {
-            hV["tail" + CA] = Yq;
-          }),
-          Object.defineProperty(hV, "_", {
-            value: { F: y, mid: y.pt(R), neckCtl: y.pt(Dq), back: y.dir(p), up: e, sl: A, tr: K, hp: uA },
-            enumerable: !1,
-          }),
-          hV
-        );
-      }
-      const lq = { tipX: 15.5, tipY: 41, tipZ: -2.5, H: 25 },
-        _A = (o, Q, y) => Q * Math.pow(1 - Math.pow(1 - QA(o / 34, 1), y), 0.86),
-        SA = (o) => ({ o: 1 + _A(o, 10.4, 1.9), i: 1 + _A(o, 12.5, 1.6), th: 1 + _A(o, 9.5, 1.5) });
-      function ZA(o, Q, y) {
-        const F = SA(y),
-          J = HA(-y, -34, -10);
-        let G = lq.tipX + (F.o - F.i) / 2,
-          X = lq.tipY - y,
-          A = lq.tipZ + 0.06 * y;
-        const e = 15,
-          a = 13,
-          c = -2,
-          h = -(Q.pitch || 0) * J,
-          p = -(Q.splay || 0) * J;
-        let T = G - e,
-          R = X - a,
-          iA = A - c,
-          W;
-        return (
-          (W = R * rA(h) - iA * z(h)),
-          (iA = R * z(h) + iA * rA(h)),
-          (R = W),
-          (W = T * rA(p) - R * z(p)),
-          (R = T * z(p) + R * rA(p)),
-          (T = W),
-          { x: o * (e + T), y: a + R, z: c + iA, hw: (F.o + F.i) / 2, th: F.th, a: h, b: o * p }
-        );
-      }
-      const oA = 150,
-        GA = Float64Array,
-        kA = new GA(oA),
-        PA = new GA(oA),
-        Uq = new GA(oA),
-        pq = new GA(oA),
-        Pq = new GA(oA),
-        wq = new GA(oA),
-        Bq = new GA(oA),
-        $q = new GA(oA),
-        xq = new GA(oA),
-        RA = new GA(oA),
-        rV = new GA(oA),
-        lV = new GA(oA),
-        RV = new GA(oA),
-        eV = new GA(oA),
-        MV = new GA(oA),
-        M = new GA(oA),
-        _ = new GA(oA),
-        hA = new GA(oA),
-        d = new GA(oA),
-        DA = new GA(oA),
-        n = new GA(oA),
-        Y = new GA(oA),
-        s = new GA(oA),
-        t = new Uint8Array(oA),
-        l = 48,
-        q = new GA(l),
-        V = new GA(l);
-      for (let o = 0; o < l; o++) ((q[o] = rA((o / l) * jA)), (V[o] = z((o / l) * jA)));
-      const r = new GA(oA * l),
-        g = new GA(oA * l),
-        C = new GA(oA * l),
-        w = new GA(oA * l),
-        L = 0.34,
-        P = 0.13,
-        EA = 34;
-      let Z = 0,
-        IA = [];
-      const zA = 0,
-        rq = 5,
-        nA = 6,
-        vA = 7,
-        WA = 8;
-      function jq(o, Q, y, F, J, G, X, A, e) {
-        const a = Z++;
-        if (e != null) {
-          const E = aq(G),
-            S = Q.y - e;
-          if (S < E) {
-            const U = lA(0.3, S / E),
-              m = Math.pow(U, -0.22);
-            ((F *= U * m), (X *= U * m), (G *= U * U), (y *= m * m), (J *= m * m), (A *= m * m));
-          }
-        }
-        ((t[a] = o), (pq[a] = Q.y), (kA[a] = Q.x), (PA[a] = Q.z * B - Q.y * VA), (Uq[a] = Q.z * VA + Q.y * B));
-        const c = y,
-          h = J * B - F * VA,
-          p = A * B * B - 2 * X * B * VA + G * VA * VA,
-          T = J * VA + F * B,
-          R = A * B * VA + X * (B * B - VA * VA) - G * B * VA,
-          iA = A * VA * VA + 2 * X * B * VA + G * B * B;
-        ((Bq[a] = c), ($q[a] = h), (xq[a] = p), (RA[a] = T), (rV[a] = R));
-        const W = lA(c * p - h * h, 1e-6);
-        ((lV[a] = p / W),
-          (RV[a] = -h / W),
-          (eV[a] = c / W),
-          (MV[a] = lV[a] * T + RV[a] * R),
-          (M[a] = RV[a] * T + eV[a] * R),
-          (_[a] = lA(0, iA - (MV[a] * T + M[a] * R))),
-          (Pq[a] = lA(c, p) * 1.001 + 0.001),
-          (Pq[a] = c + p),
-          (wq[a] = aq((c + p) / 2)));
-        const b = Math.exp(-lA(0, Q.y) / EA),
-          qA = L * b,
-          i = P * b,
-          I = EA * (1 - b);
-        ((hA[a] = Q.x + L * I),
-          (d[a] = Q.z + P * I),
-          (DA[a] = y + 2 * qA * F + qA * qA * G),
-          (n[a] = J + qA * X + i * F + qA * i * G),
-          (Y[a] = A + 2 * i * X + i * i * G));
-        {
-          const E = (DA[a] + Y[a]) / 2,
-            S = JA((DA[a] - Y[a]) / 2, n[a]);
-          s[a] = aq(lA(0, o >= vA ? E + S : E - S));
-        }
-        return a;
-      }
-      function YA(o, Q, y) {
-        ((Z = 0), (IA = []));
-        const F = o._,
-          J = F.F,
-          G = F.up,
-          X = Q.root.y,
-          A = J.vec(tA(1, 0, 0)),
-          e = J.vec(tA(0, 1, 0)),
-          a = J.vec(tA(0, 0, 1)),
-          c = [A, e, a],
-          h = (N, O) => c[0][N] * c[0][O] + c[1][N] * c[1][O] + c[2][N] * c[2][O],
-          p = [h("x", "x"), h("x", "y"), h("x", "z"), h("y", "y"), h("y", "z"), h("z", "z")],
-          T = (N, O, H, aA) => {
-            const MA = H * H;
-            return jq(N, O, p[0] * MA, p[1] * MA, p[2] * MA, p[3] * MA, p[4] * MA, p[5] * MA, aA);
-          },
-          R = (N, O, H) => IA.push({ part: N, a: O, b: Z - 1, rim: H });
-        let iA = 0;
-        const W = (N) => {
-          R(nA, N, iA++ ? 0 : 2);
-        };
-        let b = Z;
-        const qA = cq(Math.pow(28 / lA(F.sl, 8), 0.25), 0.93, 1.13),
-          i = Eq.body,
-          I = LA(...i.pelvis, G) * qA,
-          E = LA(...i.mid, G) * qA,
-          S = LA(...i.chest, G) * qA,
-          U = LA(...i.neck, G),
-          m = y ? 10 : 5,
-          D = y ? 8 : 3;
-        for (let N = 0; N <= m; N++) {
-          const O = N / m,
-            H = (1 - O) * (1 - O) * I + 2 * O * (1 - O) * E + O * O * S;
-          T(zA, _q(o.pelvis, F.mid, o.chest, O), H, X);
-        }
-        for (let N = 1; N <= D; N++) {
-          const O = N / D;
-          T(zA, _q(o.chest, F.neckCtl, o.head, O), LA(S, U, aq(O)), X);
-        }
-        (R(zA, b, 0),
-          (F.chestAt = b + m),
-          ["legFL", "legFR", "legBL", "legBR"].forEach((N, O) => {
-            const H = o[N],
-              aA = Oq(H.hip, H._front ? o.chest : o.pelvis, 0.22);
-            b = Z;
-            const MA = tA(
-                H.knee.x * 1.7 - (H.hip.x + H.paw.x) * 0.35,
-                H.knee.y * 1.7 - (H.hip.y + H.paw.y) * 0.35,
-                H.knee.z * 1.7 - (H.hip.z + H.paw.z) * 0.35,
-              ),
-              x = H._front ? i.front[0] : LA(...i.back[0], G),
-              gA = H._front ? i.front[1] : LA(...i.back[1], G),
-              TA = i.paw,
-              NA = y ? 8 : 4;
-            for (let Dq = 0; Dq <= NA; Dq++) {
-              const bq = Dq / NA;
-              T(1 + O, _q(aA, MA, H.paw, bq), (1 - bq) * (1 - bq) * x + 2 * bq * (1 - bq) * gA + bq * bq * TA, X);
-            }
-            const Cq = J.vec(H.dir),
-              K = i.foot[0] ** 2,
-              sA = i.foot[1] ** 2 - K,
-              dA = fq(wV(tA(0, 1, 0), H.dir), tA(1, 0, 0)),
-              $ = J.vec(dA),
-              KA = i.foot[2] ** 2 - K;
-            (jq(
-              1 + O,
-              H.foot,
-              p[0] * K + Cq.x * Cq.x * sA + $.x * $.x * KA,
-              p[1] * K + Cq.x * Cq.y * sA + $.x * $.y * KA,
-              p[2] * K + Cq.x * Cq.z * sA + $.x * $.z * KA,
-              p[3] * K + Cq.y * Cq.y * sA + $.y * $.y * KA,
-              p[4] * K + Cq.y * Cq.z * sA + $.y * $.z * KA,
-              p[5] * K + Cq.z * Cq.z * sA + $.z * $.z * KA,
-              X,
-            ),
-              R(1 + O, b, 1));
-          }),
-          (b = Z));
-        const u = fA.tailN;
-        for (let N = 0; N <= u; N++)
-          if ((T(rq, o.tail[N], F.tr(N)), y && N < u)) {
-            const O = o.tail[lA(0, N - 1)],
-              H = o.tail[N],
-              aA = o.tail[N + 1],
-              MA = o.tail[QA(u, N + 2)];
-            T(
-              rq,
-              tA(
-                (9 * (H.x + aA.x) - O.x - MA.x) / 16,
-                (9 * (H.y + aA.y) - O.y - MA.y) / 16,
-                (9 * (H.z + aA.z) - O.z - MA.z) / 16,
-              ),
-              F.tr(N + 0.5),
-            );
-          }
-        R(rq, b, 1);
-        const k = o.headAxes,
-          f = fA.skull,
-          v = k.x,
-          BA = k.y,
-          uA = k.z,
-          AA = (N, O, H, aA, MA, x, gA, TA) => {
-            const NA = x * x,
-              Cq = gA * gA,
-              K = TA * TA;
-            return jq(
-              N,
-              O,
-              H.x * H.x * NA + aA.x * aA.x * Cq + MA.x * MA.x * K,
-              H.x * H.y * NA + aA.x * aA.y * Cq + MA.x * MA.y * K,
-              H.x * H.z * NA + aA.x * aA.z * Cq + MA.x * MA.z * K,
-              H.y * H.y * NA + aA.y * aA.y * Cq + MA.y * MA.y * K,
-              H.y * H.z * NA + aA.y * aA.z * Cq + MA.y * MA.z * K,
-              H.z * H.z * NA + aA.z * aA.z * Cq + MA.z * MA.z * K,
-            );
-          };
-        if (((b = Z), AA(nA, o.head, v, BA, uA, f[0], f[1], f[2]), Eq.skull))
-          for (const N of Eq.skull(Q, nq)) {
-            (W(b), (b = Z));
-            for (const O of N) AA(nA, F.hp(O.x, O.y, O.z), v, BA, uA, ...O.r);
-          }
-        if ((W(b), Eq.lumps))
-          for (const N of Eq.lumps(o, Q, nq)) {
-            b = Z;
-            for (const O of N) T(zA, O.p, O.r, O.free ? null : X);
-            R(zA, b, 0);
-          }
-        [
-          [vA, 1, Q.earL],
-          [WA, -1, Q.earR],
-        ].forEach(([N, O, H]) => {
-          b = Z;
-          const aA = Eq.ears && Eq.ears(O, H, y, nq),
-            MA = aA ? aA.length : y ? 12 : 6;
-          for (let x = 0; x < MA; x++) {
-            const gA = x / (MA - 1),
-              TA = lq.H * (0.4 * gA + 0.6 * gA * gA),
-              NA = aA ? aA[x] : ZA(O, H, TA),
-              Cq = rA(NA.a),
-              K = z(NA.a),
-              sA = rA(NA.b),
-              dA = z(NA.b),
-              $ = (KA, Dq, bq) => {
-                const QV = Dq * Cq - bq * K,
-                  hV = Dq * K + bq * Cq,
-                  Yq = KA * sA - QV * dA,
-                  CA = KA * dA + QV * sA;
-                return tA(
-                  v.x * Yq + BA.x * CA + uA.x * hV,
-                  v.y * Yq + BA.y * CA + uA.y * hV,
-                  v.z * Yq + BA.z * CA + uA.z * hV,
-                );
-              };
-            AA(
-              N,
-              F.hp(NA.x, NA.y, NA.z),
-              $(1, 0, 0),
-              $(0, 1, 0),
-              $(0, 0, 1),
-              NA.hw,
-              aA ? NA.hh : 1 + 0.03 * TA,
-              NA.th,
-            );
-          }
-          (R(N, b, 3),
-            !(aA && Eq.earLoose) &&
-              ((b = Z - 1), AA(nA, o.head, v, BA, uA, f[0] * 0.995, f[1] * 0.995, f[2] * 0.995), R(N, b, 0)));
-        });
-      }
-      // The high-detail pass builds a new IA. Otherwise projection and
-      // shadow share the same buffers and the same native bindings.
-      let boundParts;
-      function samples() {
-        if (boundParts === IA) return;
-        __rig.samples(
-          Z,
-          IA,
-          kA.buffer,
-          PA.buffer,
-          Uq.buffer,
-          pq.buffer,
-          Pq.buffer,
-          wq.buffer,
-          Bq.buffer,
-          $q.buffer,
-          xq.buffer,
-          RA.buffer,
-          rV.buffer,
-          lV.buffer,
-          RV.buffer,
-          eV.buffer,
-          MV.buffer,
-          M.buffer,
-          _.buffer,
-          hA.buffer,
-          d.buffer,
-          DA.buffer,
-          n.buffer,
-          Y.buffer,
-          s.buffer,
-          q.buffer,
-          V.buffer,
-          r.buffer,
-          g.buffer,
-          C.buffer,
-          w.buffer,
-          t.buffer,
-        );
-        boundParts = IA;
-      }
-      function vq(step) {
-        samples();
-        __rig.project(step);
-      }
+      const zA = 0, rq = 5, nA = 6, vA = 7, WA = 8;
       function hq(x, y, mask) {
         return __rig.depth(x, y, mask || 0);
       }
-      function oq(o, pose, hi) {
-        samples();
-        __rig.shadow(pose.shadow.alpha, pose.shadow.scale ?? 1, pose.root.x, pose.root.z, +hi);
+      // Geometry::solve replaces the input with world-space landmarks. Keep
+      // the drawing callbacks' object view alive across frames, not the samples.
+      const joints = new Float64Array(160), shapes = new Float64Array(2048);
+      const point = () => tA(0, 0, 0);
+      const leg = (_front) => ({
+        hip: point(), knee: point(), paw: point(), foot: point(), toe: point(), dir: point(), _front,
+      });
+      const axes = { x: point(), y: point(), z: point() };
+      const head = point();
+      let cy, sy, cp, sp, cr, sr;
+      function dir(v) {
+        const x = v.x * cr - v.y * sr, y = v.x * sr + v.y * cr, z = y * sp + v.z * cp;
+        return tA(x * cy + z * sy, y * cp - v.z * sp, -x * sy + z * cy);
       }
-      const XA = 7,
-        Sq = 30;
-      let FA = 0,
-        pA = 0,
-        mq = 0,
-        qV = 0,
-        uq = 1,
-        yV = 0,
-        j = [],
-        xA = null,
-        eA = null,
-        yA = null,
-        tq = null;
-      function mA(o) {
-        let Q = 1e9,
-          y = 1e9,
-          F = -1e9,
-          J = -1e9;
-        for (let X = 0; X < Z; X++) {
-          const A = aq(Bq[X]),
-            e = aq(xq[X]);
-          ((Q = QA(Q, kA[X] - A)), (F = lA(F, kA[X] + A)), (y = QA(y, PA[X] - e)), (J = lA(J, PA[X] + e)));
+      function hp(x, y, z) {
+        return tA(head.x + axes.x.x * x + axes.y.x * y + axes.z.x * z,
+                  head.y + axes.x.y * x + axes.y.y * y + axes.z.y * z,
+                  head.z + axes.x.z * x + axes.y.z * y + axes.z.z * z);
+      }
+      const landmarks = {
+        pelvis: point(), chest: point(), spine: point(), neck: point(), head, headAxes: axes,
+        earL: { tip: point(), base: point() }, earR: { tip: point(), base: point() },
+        legFL: leg(true), legFR: leg(true), legBL: leg(false), legBR: leg(false),
+        tail: Array.from({ length: 13 }, point),
+        _: { F: { dir }, mid: point(), back: point(), hp },
+      };
+      function solvePose(Q) {
+        const p = landmarks, b = Eq.body, t = Q.tail, data = joints;
+        let i = 0;
+        function put(v) { data[i++] = v.x; data[i++] = v.y; data[i++] = v.z; }
+        function angles(v) { data[i++] = v.yaw; data[i++] = v.pitch; data[i++] = v.roll; }
+        function paw(v) { put(v); data[i++] = v.curl || 0; }
+        put(Q.root); angles(Q.root); data[i++] = Q.root.squash ?? 1; data[i++] = Q.root.pivotY || 0;
+        put(Q.pelvis); data[i++] = Q.pelvis.roll || 0;
+        put(Q.chest); data[i++] = Q.chest.roll || 0;
+        put(Q.head); angles(Q.head);
+        paw(Q.legFL); paw(Q.legFR); paw(Q.legBL); paw(Q.legBR);
+        data.set([t.lift, t.side, t.curlUp || 0, t.curlSide || 0, t.wave || 0, t.phase || 0, t.ground ?? 1,
+                  Q.earL.pitch || 0, Q.earL.splay || 0, Q.earR.pitch || 0, Q.earR.splay || 0,
+                  ...fA.skull, ...b.foot, Eq.head, Eq.headPull, fA.upper, fA.fore, fA.thigh, fA.shin,
+                  fA.tailLen, fA.tailR0, fA.tailR1, ...b.pelvis, ...b.mid, ...b.chest, ...b.neck,
+                  ...b.front, ...b.back[0], ...b.back[1], b.paw, Eq.earMelt, +!!Eq.ears, +!!Eq.earLoose], i);
+        __rig.solve(data.buffer);
+        i = 0;
+        function read(v) { v.x = data[i++]; v.y = data[i++]; v.z = data[i++]; }
+        function limb(v) { read(v.hip); read(v.knee); read(v.paw); read(v.foot); read(v.toe); read(v.dir); }
+        p.root = Q.root;
+        read(p.pelvis); read(p._.mid); read(p.chest); read(p.spine); read(p.neck); read(head); read(p._.back);
+        p._.up = data[i++];
+        read(axes.x); read(axes.y); read(axes.z);
+        limb(p.legFL); limb(p.legFR); limb(p.legBL); limb(p.legBR);
+        for (const v of p.tail) read(v);
+        cy = data[i++]; sy = data[i++]; cp = data[i++]; sp = data[i++]; cr = data[i++]; sr = data[i++];
+        function ear(dst, side, pose) {
+          if (!Eq.ears) { read(dst.tip); read(dst.base); return; }
+          const sections = Eq.ears(side, pose, false, nq), a = sections[0], b = sections[sections.length - 1];
+          dst.tip = hp(a.x, a.y, a.z); dst.base = hp(b.x, b.y, b.z);
         }
-        ((uq = o > 3 ? 0.55 : cq(3.2 / o, 1, 1.25)),
-          (mq = Math.floor((Q - XA) / uq) * uq),
-          (qV = Math.floor((y - XA) / uq) * uq),
-          (FA = Math.ceil((F + XA - mq) / uq) + 1),
-          (pA = Math.ceil((J + XA - qV) / uq) + 1));
-        const G = FA * pA;
-        G > yV &&
-          ((yV = Math.ceil(G * 1.3)),
-          (j = Array.from({ length: 9 }, () => new Float32Array(yV))),
-          (xA = new Float32Array(yV)),
-          (eA = new Float32Array(yV)),
-          (yA = new Float32Array(yV)),
-          (tq = new Int32Array(yV * 2)));
+        ear(p.earL, 1, Q.earL); ear(p.earR, -1, Q.earR);
+        return p;
       }
-      function Aq(scale, step, body, pose) {
-        mA(scale);
-        const left = Tq(body.earL.tip),
-          right = Tq(body.earR.tip);
-        __rig.field(
-          FA,
-          pA,
-          mq,
-          qV,
-          uq,
-          left.x,
-          left.y,
-          right.x,
-          right.y,
-          step,
-          pose.root.y,
-          body._.up,
-          body.pelvis.y,
-          pose.root.roll,
-          body._.chestAt,
-          Eq.earMelt,
-          xA.buffer,
-          eA.buffer,
-          yA.buffer,
-          tq.buffer,
-          ...j.map((array) => array.buffer),
-        );
+      function buildSamples(p, Q, hi) {
+        // Preserve callback order: the rabbit skull updates ear flexion.
+        const data = shapes;
+        let i = 0;
+        function put(v) { data[i++] = v.x; data[i++] = v.y; data[i++] = v.z; }
+        const skull = Eq.skull ? Eq.skull(Q, nq) : [];
+        data[i++] = skull.length;
+        for (const group of skull) {
+          data[i++] = group.length;
+          for (const v of group) { put(v); data[i++] = v.r[0]; data[i++] = v.r[1]; data[i++] = v.r[2]; }
+        }
+        const lumps = Eq.lumps ? Eq.lumps(p, Q, nq) : [];
+        data[i++] = lumps.length;
+        for (const group of lumps) {
+          data[i++] = group.length;
+          for (const v of group) { put(v.p); data[i++] = v.r; data[i++] = +!!v.free; }
+        }
+        function ear(side, pose) {
+          const sections = Eq.ears(side, pose, hi, nq);
+          data[i++] = sections.length;
+          for (const v of sections) {
+            put(v); data[i++] = v.hw; data[i++] = v.hh; data[i++] = v.th; data[i++] = v.a; data[i++] = v.b;
+          }
+        }
+        if (Eq.ears) { ear(1, Q.earL); ear(-1, Q.earR); }
+        __rig.samples(data.buffer, i, +hi);
       }
       function dq(o, scale) {
         o.fillStyle = gq.rim;
         __rig.rim(scale);
       }
-      function Lq(o, Q, y, F, J, G = 1) {
-        let X = [],
-          A = !1;
-        const e = (p) => {
-            const T = Q(p),
-              R = Tq(T.p);
-            return {
-              k: p,
-              s: T,
-              q: R,
-              no: T.n.y * B + T.n.z * VA < -0.12 ? 1 : hq(R.x, R.y, 0) > R.depth + J ? 2 : 0,
-            };
-          },
-          a = (p, T) => {
-            let R = p,
-              iA = T;
-            for (let W = 0; W < 4; W++) {
-              const b = e((R.k + iA.k) / 2);
-              b.no ? (iA = b) : (R = b);
-            }
-            return { p: R, cut: iA.no === 2 };
-          },
-          c = (p) => {
-            const T = X.length;
-            if (T < 2) {
-              X = [];
-              return;
-            }
-            const R = [0];
-            for (let qA = 1; qA < T; qA++)
-              R.push(R[qA - 1] + JA(X[qA].q.x - X[qA - 1].q.x, X[qA].q.y - X[qA - 1].q.y));
-            const iA = R[T - 1],
-              W = HA(iA, y * 1.4, y * 4),
-              b = y * 4;
-            if (W > 0.05) {
-              const qA = [],
-                i = [];
-              X.forEach((E, S) => {
-                let U = y * W * (G ? Math.pow(lA(0, 1 - E.k * E.k), 0.6) : 1);
-                (G && A && (U *= aq(QA(1, R[S] / b))),
-                  G && p && (U *= aq(QA(1, (iA - R[S]) / b))),
-                  qA.push(Tq(Qq(E.s.p, E.s.t, U))),
-                  i.push(Tq(Qq(E.s.p, E.s.t, -U))));
-              });
-              const I = (E) => {
-                for (let S = 1; S < T; S++)
-                  o.quadraticCurveTo(E[S - 1].x, E[S - 1].y, (E[S - 1].x + E[S].x) / 2, (E[S - 1].y + E[S].y) / 2);
-                o.lineTo(E[T - 1].x, E[T - 1].y);
-              };
-              (o.moveTo(qA[0].x, qA[0].y), I(qA), i.reverse(), o.lineTo(i[0].x, i[0].y), I(i), o.closePath());
-            }
-            X = [];
-          };
-        let h = null;
-        for (let p = 0; p <= F; p++) {
-          const T = e((p / F) * 2 - 1);
-          if (T.no) {
-            if (h && !h.no) {
-              const R = a(h, T);
-              (R.p !== h && X.push(R.p), c(R.cut));
-            }
-          } else {
-            if (h && h.no) {
-              const R = a(T, h);
-              ((A = R.cut), R.p !== T && X.push(R.p));
-            } else h || (A = !1);
-            X.push(T);
-          }
-          h = T;
+      function drawFace(pose, scale) {
+        // Animated channels first, then immutable dimensions and RGB palettes.
+        if (!gq.faceData) {
+          const rgb = (color) => color ? parseInt(color.slice(1), 16) : -1;
+          const kind = gq.animal === "hamster" ? 2 : gq.animal === "rabbit" ? 3 : Eq.mouth ? 1 : 0;
+          gq.faceData = new Float64Array(30);
+          gq.faceData.set([fA.eyeAz, fA.eyeEl, fA.eyeR, fA.eyeW, fA.spinEl, fA.spinR, fA.spokeL, fA.spokeW,
+            rgb(gq.eye), rgb(gq.lid), rgb(gq.pupil), rgb(gq.mouth), rgb(gq.nose), kind, ...gq.spin[0], ...gq.spin[1]], 10);
         }
-        c(!1);
-      }
-      function nV(o, Q, y, F) {
-        const J = Q._,
-          G = J.F,
-          X = F ? 28 : 16;
-        ((o.fillStyle = gq.stripe), o.beginPath());
-        const A = (m, D, u, k, f) => {
-            const v = fq(Qq(u, D, -Wq(u, D)), tA(0, 1, 0)),
-              BA = wV(D, v);
-            return (uA) => {
-              const AA = uA * f,
-                N = Qq(tA(v.x * rA(AA), v.y * rA(AA), v.z * rA(AA)), BA, z(AA));
-              return { p: Qq(m, N, k), n: N, t: D };
-            };
-          },
-          e = (m, D, u, k) => fq(wA(_q(m, D, u, QA(1, k + 0.05)), _q(m, D, u, lA(0, k - 0.05))), tA(0, 0, 1)),
-          a = J.up,
-          c = cq(Math.pow(28 / lA(J.sl, 8), 0.25), 0.93, 1.13),
-          h = LA(14.8, 19, a) * c,
-          p = LA(14.4, 19, a) * c,
-          T = LA(14.6, 16.4, a) * c;
-        [
-          [-0.02, 1.5, 1.9],
-          [0.24, 1.95, 2.1],
-          [0.49, 1.5, 2.1],
-          [0.74, 1.95, 2.1],
-          [0.98, 1.45, 1.9],
-        ].forEach(([m, D, u]) => {
-          const k = _q(Q.pelvis, J.mid, Q.chest, m),
-            f = (1 - m) * (1 - m) * h + 2 * m * (1 - m) * p + m * m * T;
-          Lq(o, A(k, e(Q.pelvis, J.mid, Q.chest, cq(m, 0, 1)), J.back, f, D), u, X, 4);
-        });
-        for (const m of ["legFL", "legFR", "legBL", "legBR"]) {
-          const D = Q[m],
-            u = Oq(D.hip, D._front ? Q.chest : Q.pelvis, 0.22),
-            k = G.dir(tA(D._side, 0, 0.35)),
-            f = tA(
-              D.knee.x * 1.7 - (D.hip.x + D.paw.x) * 0.35,
-              D.knee.y * 1.7 - (D.hip.y + D.paw.y) * 0.35,
-              D.knee.z * 1.7 - (D.hip.z + D.paw.z) * 0.35,
-            ),
-            v = D._front ? 7.4 : LA(8.6, 12, a),
-            BA = D._front ? 6.4 : LA(7.2, 9.5, a);
-          for (const uA of [0.56, 0.86])
-            Lq(
-              o,
-              A(
-                _q(u, f, D.paw, uA),
-                e(u, f, D.paw, uA),
-                k,
-                (1 - uA) * (1 - uA) * v + 2 * uA * (1 - uA) * BA + uA * uA * 5.1,
-                1.35,
-              ),
-              1.35,
-              10,
-              2.5,
-            );
-        }
-        const R = Q.tail,
-          iA = fA.tailN;
-        for (const m of [2.5, 4.7, 6.9, 9.1]) {
-          const D = Math.floor(m),
-            u = Oq(R[D], R[D + 1], m - D),
-            k = fq(wA(R[D + 1], R[D]), tA(0, 1, 0)),
-            f = tA(0, B, VA);
-          Lq(o, A(u, k, f, J.tr(m), 1.75), 1.25, 10, 2, 0);
-        }
-        o.fill();
-        {
-          const m = (u, k) => hq(u.x, u.y, 1 << rq) < k + 1,
-            D = Tq(R[iA]);
-          if (m(D, D.depth)) {
-            o.beginPath();
-            for (const u of [10.9, 11.4, 12]) {
-              const k = QA(iA - 1, Math.floor(u)),
-                f = Tq(Oq(R[k], R[k + 1], u - k));
-              (o.moveTo(f.x + 3.2, f.y), o.arc(f.x, f.y, J.tr(u) + 0.9, 0, jA));
-            }
-            o.fill();
-          }
-        }
-        const W = fA.skull,
-          b = J.hp,
-          qA = Q.headAxes,
-          i = [fq(qA.x), fq(qA.y), fq(qA.z)],
-          I = (m, D) => {
-            const u = W[0] * z(m),
-              k = W[1] * rA(m) * z(D),
-              f = W[2] * rA(m) * rA(D),
-              v = u / W[0] ** 2,
-              BA = k / W[1] ** 2,
-              uA = f / W[2] ** 2;
-            return { p: b(u, k, f), n: fq(Qq(Qq(tA(i[0].x * v, i[0].y * v, i[0].z * v), i[1], BA), i[2], uA)) };
-          },
-          E = (m, D, u, k, f, v) =>
-            Lq(
-              o,
-              (BA) => {
-                const uA = (BA + 1) / 2,
-                  AA = I(LA(m, u, uA), LA(D, k, uA)),
-                  N = I(LA(m, u, uA + 0.03), LA(D, k, uA + 0.03));
-                return { p: AA.p, n: AA.n, t: fq(wV(wA(N.p, AA.p), AA.n)) };
-              },
-              f,
-              v,
-              1.2,
-            ),
-          S = 1 - cq(y.spinner.alpha || 0, 0, 1),
-          U = o.globalAlpha;
-        o.beginPath();
-        for (const m of [1, -1])
-          (E(m * 0.98, 0.02, m * 1.5, -0.25, 1.25, 8),
-            E(m * 0.94, -0.42, m * 1.42, -0.95, 1.2, 8),
-            E(m * 0.36, 1.85, m * 0.42, 2.75, 1.5, 10));
-        if ((E(0, 1.75, 0, 2.95, 1.7, 12), o.fill(), S > 0.01)) {
-          ((o.globalAlpha = U * S), o.beginPath(), E(0, 0.62, 0, 1.6, 1.7, 12));
-          for (const m of [1, -1]) E(m * 0.27, 0.68, m * 0.3, 1.5, 1.5, 12);
-          (o.fill(), (o.globalAlpha = U));
-        }
-      }
-      function SV(o, Q, y, F = 0.3) {
-        const J = fA.skull,
-          G = o._.hp,
-          X = o.headAxes,
-          A = z(Q) * rA(y),
-          e = z(y),
-          a = rA(Q) * rA(y),
-          c = 1 / aq((A / J[0]) ** 2 + (e / J[1]) ** 2 + (a / J[2]) ** 2),
-          h = A * c,
-          p = e * c,
-          T = a * c;
-        let R = fq(tA(h / J[0] ** 2, p / J[1] ** 2, T / J[2] ** 2));
-        const iA = fq(tA(R.z, 0, -R.x), tA(1, 0, 0)),
-          W = wV(R, iA);
-        return (b, qA) => {
-          let i = h + iA.x * b + W.x * qA,
-            I = p + iA.y * b + W.y * qA,
-            E = T + iA.z * b + W.z * qA;
-          const S = 1 / aq((i / J[0]) ** 2 + (I / J[1]) ** 2 + (E / J[2]) ** 2);
-          ((i *= S), (I *= S), (E *= S));
-          const U = i / J[0] ** 2,
-            m = I / J[1] ** 2,
-            D = E / J[2] ** 2,
-            u = JA(U, m, D),
-            k = X.x.y * U + X.y.y * m + X.z.y * D,
-            f = X.x.z * U + X.y.z * m + X.z.z * D,
-            v = G(i, I, E),
-            BA = (k * B + f * VA) / u / Eq.head,
-            uA = v.x,
-            AA = v.z * B - v.y * VA,
-            N = v.z * VA + v.y * B;
-          return { u: uA, v: AA, f: BA, ok: BA > 0.06 && hq(uA, AA, 1 << nA) < N + F };
-        };
-      }
-      function EV(o, Q, y, F, J) {
-        const G = Q.length;
-        let X = 0,
-          A = 0;
-        for (const e of Q) e.ok && ((X += e.f), A++);
-        if (!(A < 2)) {
-          if (((o.lineWidth = lA(J, F * (0.45 + 0.55 * cq((X / A) * 1.15, 0, 1)))), o.beginPath(), y && A === G))
-            (Q.forEach((e, a) => (a ? o.lineTo(e.u, e.v) : o.moveTo(e.u, e.v))), o.closePath());
-          else {
-            let e = 0;
-            if (y) for (; Q[e].ok;) e++;
-            let a = !1;
-            for (let c = 0; c < G; c++) {
-              const h = Q[(e + c) % G];
-              h.ok ? (a ? o.lineTo(h.u, h.v) : o.moveTo(h.u, h.v), (a = !0)) : (a = !1);
-            }
-          }
-          o.stroke();
-        }
-      }
-      function mV(o, Q, y, F, J) {
-        const G = y.eyes,
-          X = fA.eyeAz,
-          A = 0.95 / F;
-        (Eq.faceUnder && (o.save(), Eq.faceUnder(o, Q, y, nq, { hi: J, minW: A, coat: gq }), o.restore()),
-          (o.lineCap = "round"),
-          (o.lineJoin = "round"));
-        const e = o.globalAlpha,
-          a = cq(G.open, 0, 1.25),
-          c = cq(G.happy || 0, 0, 1),
-          h = cq(G.dizzy || 0, 0, 1);
-        if (Eq.eyes)
-          for (const iA of [1, -1]) {
-            const W = SV(Q, iA * X + cq(G.lookX || 0, -1, 1) * 0.09, fA.eyeEl + cq(G.lookY || 0, -1, 1) * 0.09),
-              b = HA(W(0, 0).f, 0.08, 0.26);
-            if (b <= 0) continue;
-            o.globalAlpha = e * b;
-            const qA = [],
-              i = lA(c, 1 - HA(a, 0.3, 0.55));
-            if (((o.strokeStyle = h > 0.5 || i > 0.5 ? gq.lid : gq.eye), h > 0.5)) {
-              const k = J ? 44 : 30,
-                f = (G.phase || 0) * iA,
-                v = fA.eyeR + 0.5;
-              for (let BA = 0; BA <= k; BA++) {
-                const uA = BA / k,
-                  AA = uA * jA * 2.15 + f,
-                  N = v * (0.06 + 0.94 * uA);
-                qA.push(W(rA(AA) * N * iA, z(AA) * N));
-              }
-              EV(o, qA, !1, fA.eyeW * 0.92, A);
-              continue;
-            }
-            const I = fA.eyeR * LA(1, 0.75, h * 2),
-              E = J ? 40 : 26,
-              S = QA(a, 1);
-            let U = S > 0.12 ? LA(0.3, 1, (S - 0.12) / 0.88) : LA(-0.5, 0.3, S / 0.12),
-              m = LA(-0.5, -1, QA(1, S / 0.3));
-            const D = 0.16 * HA(S, 0, 0.3) * (1 - HA(S, 0.45, 0.95)) * (1 - c) * iA;
-            (a > 1 && ((U = a), (m = -a)), (U = LA(U, 0.62, c)), (m = LA(m, 0.62, c)));
-            const u = LA(LA(1.2, 0, S), -2, c);
-            for (let k = 0; k < E; k++) {
-              const f = (k / E) * jA,
-                v = z(f);
-              qA.push(
-                W(
-                  rA(f) * I * LA(1, 1.04, lA(c, 1 - S)),
-                  u + I * ((v > 0 ? U * v : -m * v) - (v > 0 ? D * rA(f) * v : 0)),
-                ),
-              );
-            }
-            if (gq.pupil && i <= 0.5) {
-              const k = qA.filter((f) => f.ok);
-              k.length > 5 &&
-                ((o.fillStyle = gq.pupil),
-                o.beginPath(),
-                k.forEach((f, v) => (v ? o.lineTo(f.u, f.v) : o.moveTo(f.u, f.v))),
-                o.closePath(),
-                o.fill());
-            }
-            EV(o, qA, !0, fA.eyeW * LA(1, 1.12, c), A);
-          }
-        o.globalAlpha = e;
-        const p = cq((y.mouth && y.mouth.open) || 0, 0, 1.15);
-        if (
-          (Eq.face && (o.save(), Eq.face(o, Q, y, nq, { hi: J, minW: A, coat: gq }), o.restore()),
-          Eq.mouth && p > 0.03)
-        ) {
-          const iA = SV(Q, 0, -0.3, 0.6),
-            W = HA(iA(0, 0).f, 0.06, 0.24),
-            b = LA(2.8, 8, Math.sqrt(QA(1, p))),
-            qA = 12.5 * p,
-            i = (m, D) => {
-              const u = m.map((k) => iA(k[0], k[1])).filter((k) => k.ok);
-              u.length < 3 ||
-                ((o.fillStyle = D),
-                o.beginPath(),
-                u.forEach((k, f) => (f ? o.lineTo(k.u, k.v) : o.moveTo(k.u, k.v))),
-                o.closePath(),
-                o.fill());
-            },
-            I = 3.2,
-            E = (m, D) => {
-              const u = z(m);
-              return [rA(m) * b * D * (u < 0 ? 1 - 0.1 * u * u : 1), I - 1.6 * p + u * (u > 0 ? 2.2 * p : qA) * D];
-            },
-            S = J ? 36 : 22,
-            U = Array.from({ length: S }, (m, D) => (D / S) * jA);
-          if (W > 0) {
-            if (
-              ((o.globalAlpha = e * W),
-              i(
-                U.map((m) => E(m, 1)),
-                gq.mouth,
-              ),
-              i(
-                U.map((m) => {
-                  const D = z(m),
-                    u = I - 1.6 * p - qA * 0.72 + D * qA * (D > 0 ? 0.26 : 0.2);
-                  return [rA(m) * b * 0.62, u];
-                }),
-                "#F2878C",
-              ),
-              p > 0.35)
-            )
-              for (const m of [1, -1])
-                i(
-                  [
-                    [m * b * 0.74, I - 0.5 * p],
-                    [m * b * 0.34, I + 0.3 * p],
-                    [m * b * 0.52, I - 4.2 * p],
-                  ],
-                  "#FFFFFF",
-                );
-            o.globalAlpha = e;
-          }
-        }
-        const T = y.spinner,
-          R = cq(T.alpha || 0, 0, 1) * HA(Q.headAxes.z.y * B + Q.headAxes.z.z * VA, -0.5, -0.15);
-        if (R > 0.01) {
-          const iA = SV(Q, 0, fA.spinEl, 5),
-            W = fA.spinR,
-            b = (fA.spokeL - fA.spokeW) / 2,
-            qA = fA.spokeW / 2,
-            i = (((T.phase || 0) % 1) + 1) % 1;
-          for (let I = 0; I < 8; I++) {
-            const E = (I / 8) * jA,
-              S = z(E),
-              U = rA(E),
-              m = (BA, uA) => iA(-(S * BA) - U * uA, U * BA - S * uA),
-              D = m(W, 0),
-              u = D.ok ? HA(D.f, 0.16, 0.42) : 0;
-            if (u < 0.02) continue;
-            const k = (((i - I / 8) % 1) + 1) % 1,
-              f = HA(k, 0.12, 0.98),
-              v = [0, 1, 2].map((BA) => Math.round(LA(gq.spin[0][BA], gq.spin[1][BA], f)));
-            ((o.fillStyle = "rgba(" + v + "," + R * u + ")"), o.beginPath());
-            for (let BA = 0; BA < 14; BA++) {
-              const uA = BA < 7 ? 1 : -1,
-                AA = ((BA % 7) / 6) * $A - $A / 2 + (uA < 0 ? $A : 0),
-                N = m(W + uA * b + rA(AA) * qA, z(AA) * qA);
-              BA ? o.lineTo(N.u, N.v) : o.moveTo(N.u, N.v);
-            }
-            (o.closePath(), o.fill());
-          }
-        }
+        const eyes = pose.eyes, data = gq.faceData;
+        data[0] = eyes.open; data[1] = eyes.lookX; data[2] = eyes.lookY;
+        data[3] = eyes.happy; data[4] = eyes.dizzy; data[5] = eyes.phase;
+        data[6] = pose.mouth.open; data[7] = pose.spinner.alpha; data[8] = pose.spinner.phase;
+        data[9] = pose.ham?.nose || pose.rab?.nose || 0;
+        __rig.face(data.buffer, scale);
       }
       function AV(o, Q, y, F, J, G) {
         ((o.lineJoin = o.lineCap = "round"),
@@ -1444,11 +479,11 @@ function createRig(__rig) {
           (G.meow || 0) > 0.01
         ))
           return;
-        const A = F || cA(Q),
+        const A = F,
           e = (((G.phase || 0) % 1) + 1) % 1,
           a = X !== "back",
           c = X !== "front";
-        (o.save(), F || (o.translate(J.x || 0, J.y || 0), o.scale(J.scale || 1, J.scale || 1)));
+        o.save();
         const h = Tq(A.head),
           p = o.globalAlpha;
         if (G.stars > 0.01) {
@@ -1628,17 +663,16 @@ function createRig(__rig) {
         if (Eq.pose) Q = Eq.pose(Q, nq);
         const physicalScale = scale * dpi,
           hi = physicalScale > 3,
-          step = hi ? 1 : 2,
-          pose = cA(Q);
-        YA(pose, Q, false);
+          pose = solvePose(Q);
+        buildSamples(pose, Q, false);
         o.save();
         o.translate(x, y);
         o.scale(scale, scale);
-        oq(o, Q, hi);
+        o.shadow(Q.shadow.alpha, Q.shadow.scale ?? 1, Q.root.x, Q.root.z, +hi);
         VV(o, Q, { layer: "back" }, pose);
-        if (hi) YA(pose, Q, true);
-        vq(step);
-        Aq(physicalScale, step, pose, Q);
+        if (hi) buildSamples(pose, Q, true);
+        const left = Tq(pose.earL.tip), right = Tq(pose.earR.tip);
+        o.field(physicalScale, left.x, left.y, right.x, right.y);
         o.fillStyle = Gq.sticker;
         o.contour(fA.outline, 6);
         o.fill();
@@ -1655,10 +689,11 @@ function createRig(__rig) {
         if (gq.stripe) {
           o.save();
           o.clip();
-          nV(o, pose, Q, hi);
+          o.fillStyle = gq.stripe;
+          o.stripes(+hi, Q.spinner.alpha || 0);
           o.restore();
         }
-        mV(o, pose, Q, physicalScale, hi);
+        drawFace(Q, physicalScale);
         dq(o, physicalScale, pose);
         VV(o, Q, {
           layer: "front",
@@ -1682,9 +717,6 @@ function createRig(__rig) {
           clamp: cq,
           smooth: HA,
           project: Tq,
-          decal: SV,
-          strokeDecal: EV,
-          band: Lq,
           inkLine: BV,
           sticker: AV,
           LETTERS: oV,
@@ -1768,69 +800,15 @@ function createRig(__rig) {
           return g >= 1 ? 0 : (1 + Math.cos(g * Math.PI)) / 2;
         },
         JA = (q, V, r, g) => QA(V, V + g, q) * (1 - QA(r - g, r, q)),
-        OA = (q) => {
-          const V = {};
-          for (const r in q) V[r] = Object.assign({}, q[r]);
-          return V;
-        },
+        OA = motion.clone,
         jA = (q, V) => Kq.merge(OA(q), V),
         Gq = (q, V) => {
           for (const r in V) for (const g in V[r]) q[r][g] += V[r][g];
           return q;
         };
-      function Iq(q, V = {}) {
-        const r = q.length,
-          g = q.map((P) => P[0]),
-          C = Object.keys(q[0][1]),
-          w = {};
-        for (const P of C) {
-          w[P] = {};
-          for (const EA in q[0][1][P]) {
-            const Z = q.map((nA) => nA[1][P][EA]),
-              IA = [],
-              zA = new Array(r).fill(0),
-              rq = new Array(r).fill(0);
-            for (let nA = 0; nA < r - 1; nA++) IA.push((Z[nA + 1] - Z[nA]) / (g[nA + 1] - g[nA]));
-            for (let nA = 1; nA < r - 1; nA++) {
-              if (q[nA][2] === "hit") {
-                ((zA[nA] = 2 * IA[nA - 1]), (rq[nA] = 0));
-                continue;
-              }
-              if (IA[nA - 1] * IA[nA] > 0) {
-                const vA = g[nA] - g[nA - 1],
-                  WA = g[nA + 1] - g[nA],
-                  jq = 2 * WA + vA,
-                  YA = WA + 2 * vA;
-                zA[nA] = rq[nA] = (jq + YA) / (jq / IA[nA - 1] + YA / IA[nA]);
-              }
-            }
-            w[P][EA] = { v: Z, mi: zA, mo: rq };
-          }
-        }
-        const L = (P, EA) => {
-          let Z = 0;
-          for (; Z < r - 2 && EA >= g[Z + 1];) Z++;
-          const IA = g[Z + 1] - g[Z],
-            zA = aq((EA - g[Z]) / IA),
-            rq = zA * zA,
-            nA = rq * zA;
-          return (
-            (2 * nA - 3 * rq + 1) * P.v[Z] +
-            (nA - 2 * rq + zA) * IA * P.mo[Z] +
-            (3 * rq - 2 * nA) * P.v[Z + 1] +
-            (nA - rq) * IA * P.mi[Z + 1]
-          );
-        };
-        return (P) => {
-          const EA = {};
-          for (const Z of C) {
-            const IA = V[Z] || 0,
-              zA = IA ? aq(P - IA * QA(0, 3 * IA, P) * (1 - QA(1 - 3 * IA, 1, P))) : P;
-            EA[Z] = {};
-            for (const rq in w[Z]) EA[Z][rq] = L(w[Z][rq], zA);
-          }
-          return EA;
-        };
+      function Iq(keys, delays = {}) {
+        const clip = motion.compile(keys, delays);
+        return (phase) => motion.sample(clip, phase);
       }
       const IV = (q) =>
           Kq.merge(
@@ -1838,24 +816,7 @@ function createRig(__rig) {
             q || {},
           ),
         yq = IV({ tail: { lift: 50 * B, curlUp: 55 * B, side: 0, curlSide: 0 } });
-      function DV(q) {
-        const V = OA(yq),
-          r = 0.5 - 0.5 * rA(2 * q);
-        ((V.chest.y += 0.9 * r),
-          (V.pelvis.y += 0.5 * r),
-          (V.head.y += 1.4 * (0.5 - 0.5 * rA(2 * q - 0.08))),
-          (V.head.x += 0.9 * z(q)),
-          (V.head.yaw += 6 * B * $A(q, 0.62, 0.2)),
-          (V.head.roll += 4 * B * $A(q, 0.62, 0.22)),
-          (V.pelvis.x += 0.7 * z(q)),
-          (V.chest.x += 0.7 * z(q)),
-          (V.tail.side += 14 * B * z(q)),
-          (V.tail.curlSide += 30 * B * z(q - 0.14)),
-          (V.tail.curlUp += 8 * B * z(2 * q - 0.2)),
-          (V.eyes.open = 1 - $A(q, 0.3, 0.035) - 0));
-        const g = $A(q, 0.545, 0.022) + 0.7 * $A(q, 0.6, 0.022);
-        return ((V.earL.splay += 24 * B * g), (V.earL.pitch += 14 * B * g), V);
-      }
+      const DV = (phase) => motion.idle(yq, phase);
       const Fq = DV(0),
         gq = { stride: 40, duty: 0.62 },
         Eq = { legBL: 0, legFL: 0.25, legBR: 0.5, legFR: 0.75 };
@@ -2149,20 +1110,7 @@ function createRig(__rig) {
       }
       const Tq = 0.4,
         gV = { x: 5, z: 40 };
-      function uV(q) {
-        const V = OA(q);
-        for (const g of ["ear", "leg"])
-          for (const C in q)
-            if (C.startsWith(g) && C.endsWith("L")) {
-              const w = C.slice(0, -1) + "R";
-              ((V[C] = Object.assign({}, q[w])), (V[w] = Object.assign({}, q[C])));
-            }
-        for (const g in V)
-          for (const C of ["x", "yaw", "roll", "side", "curlSide", "lookX"])
-            C in V[g] && (V[g][C] = -V[g][C] || 0);
-        const r = V.fx.impactL;
-        return ((V.fx.impactL = V.fx.impactR), (V.fx.impactR = r), V);
-      }
+      const uV = motion.mirror;
       const cA = (q, V) => {
           const r = V
             ? jA(q, {
@@ -2201,11 +1149,11 @@ function createRig(__rig) {
               head: { y: 50, z: 23.5, pitch: 4 * B },
               legFL: { x: 9, y: 7, z: 25, curl: 0.5 },
             });
-          return Iq(
+          return motion.compile(
             [
               [0, q],
               [0.24, r],
-              [Tq, g, "hit"],
+              [Tq, g, true /* hit */],
               [0.55, C],
               [0.76, w],
               [1, q],
@@ -2216,7 +1164,7 @@ function createRig(__rig) {
         lq = (q) => {
           const V = cA(q, !0),
             r = cA(q, !1);
-          return (g, C) => Kq.lerp(r(g), V(g), C);
+          return (phase, weight) => motion.sample(r, phase, V, weight);
         },
         _A = lq(Fq),
         SA = lq(uV(Fq)),
@@ -2285,7 +1233,7 @@ function createRig(__rig) {
               [0, Fq],
               [0.07, V],
               [0.27, r],
-              [Tq, g, "hit"],
+              [Tq, g, true /* hit */],
               [0.56, C],
               [0.78, w],
               [1, Fq],
@@ -2493,7 +1441,7 @@ function createRig(__rig) {
               [0.34, r],
               [0.43, g],
               [0.51, C],
-              [0.57, w, "hit"],
+              [0.57, w, true /* hit */],
               [0.61, P],
               [0.65, L],
               [0.82, L],
@@ -2790,81 +1738,35 @@ function createRig(__rig) {
             q = 1 - QA(0, qq(1, (s.fx.meow || 0) * 10));
           return l * l * (3 - 2 * l) * q;
         },
-        gq = 24,
-        Eq = [],
-        fA = [];
-      for (let s = 0; s < gq; s++) (Eq.push(z((s / gq) * 2 * OA)), fA.push(VA((s / gq) * 2 * OA)));
-      function eq(s, t, l, q, V = 1) {
-        const r = s.headAxes.x,
-          g = s.headAxes.y,
-          C = s.headAxes.z,
-          w = t.project(t.hp(s, l.x, l.y, l.z)),
-          L = l.r || [l.hw, l.hh, l.th],
-          P = z(l.a || 0),
-          EA = VA(l.a || 0),
-          Z = z(l.b || 0),
-          IA = VA(l.b || 0);
-        let zA = 0,
-          rq = 0,
-          nA = 0;
-        for (const [YA, vq, hq, oq] of [
-          [Z, IA, 0, L[0]],
-          [-P * IA, P * Z, EA, L[1]],
-          [EA * IA, -EA * Z, P, L[2]],
-        ]) {
-          const XA = r.x * YA + g.x * vq + C.x * hq,
-            Sq = r.y * YA + g.y * vq + C.y * hq,
-            FA = r.z * YA + g.z * vq + C.z * hq,
-            pA = XA * oq * V,
-            mq = (FA * t.SE - Sq * t.CE) * oq * V;
-          ((zA += pA * pA), (rq += pA * mq), (nA += mq * mq));
-        }
-        const vA = [],
-          WA = [],
-          jq = [];
-        for (let YA = 0; YA < gq; YA++) {
-          const vq = Eq[YA],
-            hq = fA[YA],
-            oq = zA * vq + rq * hq,
-            XA = rq * vq + nA * hq,
-            Sq = rA(oq * vq + XA * hq) || 1e-6;
-          (vA.push(w.x + oq / Sq + q * vq), WA.push(w.y + XA / Sq + q * hq), jq.push(vA[YA] * vq + WA[YA] * hq));
-        }
-        return { PX: vA, PY: WA, H: jq };
-      }
-      function iq(s, t, l) {
-        const q = l.project(s),
-          V = [],
-          r = [],
-          g = [];
-        for (let C = 0; C < gq; C++)
-          (V.push(q.x + t * Eq[C]), r.push(q.y + t * fA[C]), g.push(V[C] * Eq[C] + r[C] * fA[C]));
-        return { PX: V, PY: r, H: g };
-      }
-      function cq(s, t) {
-        for (let l = 0; l < QA(1, t.length - 1); l++) {
-          const q = t[l],
-            V = t[l + 1] || q;
-          let r = q.H[gq - 1] >= V.H[gq - 1] ? q : V,
-            g = r.PX[gq - 1],
-            C = r.PY[gq - 1];
-          for (let w = 0; w <= gq; w++) {
-            const L = w % gq,
-              P = q.H[L] >= V.H[L] ? q : V,
-              EA = P.PX[L],
-              Z = P.PY[L];
-            (w ? s.quadraticCurveTo(g, C, (g + EA) / 2, (C + Z) / 2) : s.moveTo((g + EA) / 2, (C + Z) / 2),
-              (g = EA),
-              (C = Z));
+        markingData = new Float64Array(32 * 11);
+      // Keep the breed-specific paint order here. C++ constructs the entire
+      // projected contour, rather than crossing the bridge for each vertex.
+      const ellipsoid = (point, padding, scale = 1) => ({ point, padding, scale });
+      const sphere = (point, radius) => ({ point, radius });
+      function HA(canvas, color, ...chains) {
+        canvas.fillStyle = color;
+        canvas.beginPath();
+        for (const chain of chains) {
+          let i = 0;
+          for (const { point: p, radius, padding, scale } of chain) {
+            const local = radius === undefined;
+            markingData[i++] = +local;
+            markingData[i++] = p.x; markingData[i++] = p.y; markingData[i++] = p.z;
+            if (local) {
+              markingData[i++] = p.r ? p.r[0] : p.hw;
+              markingData[i++] = p.r ? p.r[1] : p.hh;
+              markingData[i++] = p.r ? p.r[2] : p.th;
+              markingData[i++] = p.a || 0; markingData[i++] = p.b || 0;
+              markingData[i++] = padding; markingData[i++] = scale;
+            } else {
+              markingData[i++] = radius;
+              i += 6;
+            }
           }
-          s.closePath();
+          canvas.marking(markingData.buffer, chain.length);
         }
+        canvas.fill();
       }
-      const HA = (s, t, ...l) => {
-        ((s.fillStyle = t), s.beginPath());
-        for (const q of l) cq(s, q);
-        s.fill();
-      };
       function LA(s, t, l, q, V, r, g, C) {
         const w = t.V(0, t.SE, t.CE),
           L = [q, V, r].map((oq) => t.dot(oq, w) / t.dot(oq, oq)),
@@ -3110,7 +2012,7 @@ function createRig(__rig) {
               tq(zq, [eA.BODY, 1, 2, 3, 4]),
               !mA &&
                 zq.some((Aq) => eA.depthAt(Aq.x, Aq.y, 1 << eA.SKULL) > Aq.depth) &&
-                HA(j, yA.fur, [eq(xA, eA, yq(0, 0, 0, ...q), 1.2)]));
+                HA(j, yA.fur, [ellipsoid(yq(0, 0, 0, ...q), 1.2)]));
           }
         }
         function pA(j, xA, eA, yA, tq) {
@@ -3132,9 +2034,9 @@ function createRig(__rig) {
                 q: nV,
                 w: Lq,
                 foot: (EV) => [
-                  iq(eA.lerpV(Aq.paw, Aq.knee, vA), 6.6 * Lq + EV, eA),
-                  iq(Aq.paw, 7.2 * Lq + EV, eA),
-                  iq(Aq.foot, 7 * Lq + EV, eA),
+                  sphere(eA.lerpV(Aq.paw, Aq.knee, vA), 6.6 * Lq + EV),
+                  sphere(Aq.paw, 7.2 * Lq + EV),
+                  sphere(Aq.foot, 7 * Lq + EV),
                 ],
               }
             );
@@ -3158,11 +2060,11 @@ function createRig(__rig) {
             zq = yA.up(xA),
             Nq = 511,
             Zq = (...nq) => nq.reduce((kq, Hq) => kq & ~(1 << Hq), Nq),
-            Aq = (nq, kq = 0.5, Hq = 1) => eq(xA, yA, nq, kq, Hq),
+            Aq = (nq, kq = 0.5, Hq = 1) => ellipsoid(nq, kq, Hq),
             dq = (nq) => {
               if (nq === yA.TAIL)
                 return xA.tail.map((G, X) =>
-                  iq(G, yA.mix(yA.DIM.tailR0, yA.DIM.tailR1, Math.pow(X / yA.DIM.tailN, 0.9)), yA),
+                  sphere(G, yA.mix(yA.DIM.tailR0, yA.DIM.tailR1, Math.pow(X / yA.DIM.tailN, 0.9))),
                 );
               if (nq === yA.BODY)
                 return [0, 0.25, 0.5, 0.75, 1].map((G) => {
@@ -3170,7 +2072,7 @@ function createRig(__rig) {
                     A = 2 * G * (1 - G),
                     e = G * G,
                     a = (c) => yA.mix(V[c][0], V[c][1], zq);
-                  return iq(yA.spine(xA, G), (X * a("pelvis") + A * a("mid") + e * a("chest")) * 0.96, yA);
+                  return sphere(yA.spine(xA, G), (X * a("pelvis") + A * a("mid") + e * a("chest")) * 0.96);
                 });
               const kq = xA[mq[nq - 1]],
                 Hq = yA.lerpV(kq.hip, kq._front ? xA.chest : xA.pelvis, 0.22),
@@ -3181,9 +2083,9 @@ function createRig(__rig) {
                 J = kq._front ? y.front[1] : yA.mix(...y.back[1], zq);
               return [0, 0.25, 0.5, 0.75, 1]
                 .map((G) =>
-                  iq(yA.bez(Hq, Q, kq.paw, G), (1 - G) * (1 - G) * F + 2 * G * (1 - G) * J + G * G * y.paw, yA),
+                  sphere(yA.bez(Hq, Q, kq.paw, G), (1 - G) * (1 - G) * F + 2 * G * (1 - G) * J + G * G * y.paw),
                 )
-                .concat([iq(kq.foot, 5, yA)]);
+                .concat([sphere(kq.foot, 5)]);
             },
             Lq = (nq, kq) => {
               const Hq = Zq(...kq);
@@ -3213,7 +2115,7 @@ function createRig(__rig) {
               (HA(
                 j,
                 mA.tan,
-                o.map((Q, y) => iq(Q, 4.6 + (0.4 * (y + 1)) / 5, yA)),
+                o.map((Q, y) => sphere(Q, 4.6 + (0.4 * (y + 1)) / 5)),
               ),
                 Lq(o.map(yA.project), [yA.BODY, 1, 2, 3, 4]),
                 o.some((Q) => {
@@ -4486,57 +3388,6 @@ function createRig(__rig) {
         for (const vA of EA) vA.fur(vA.overHead ** 4);
         for (const vA of EA) vA.paw(vA.overHead);
       }
-      function uV(M, _, hA, d, { hi: DA, coat: n }) {
-        const Y = jA(hA.mouth.open, 0, 1.15),
-          s = M.globalAlpha,
-          t = (hA.ham || {}).nose || 0,
-          l = d.decal(_, 0, -0.2, 0.4),
-          q = d.smooth(l(0, 0).f, 0.05, 0.22);
-        if (q <= 0) return;
-        M.globalAlpha = s * q;
-        const V = (r, g) => {
-          const C = r.map((w) => l(w[0], w[1])).filter((w) => w.ok);
-          C.length < 3 ||
-            ((M.fillStyle = g),
-            M.beginPath(),
-            cq(
-              M,
-              C.map((w) => [w.u, w.v]),
-            ),
-            M.fill());
-        };
-        if (Y > 0.03) {
-          const r = Gq(2, 6, rA(qq(1, Y))),
-            g = 10.5 * Y,
-            C = -3.2;
-          V(
-            Array.from({ length: 24 }, (L, P) => {
-              const EA = (P / 24) * JA,
-                Z = VA(EA);
-              return [z(EA) * r * (Z > 0 ? 1 : 1 - 0.12 * Z * Z), C + Z * (Z > 0 ? 1.6 : g)];
-            }),
-            n.mouth,
-          );
-          const w = 3.4 * qq(1, Y * 1.5);
-          V(
-            [
-              [-2.3, C + 1.4],
-              [2.3, C + 1.4],
-              [2, C - w],
-              [-2, C - w],
-            ],
-            "#FFFFFF",
-          );
-        }
-        V(
-          Array.from({ length: 16 }, (r, g) => {
-            const C = (g / 16) * JA,
-              w = VA(C);
-            return [z(C) * (2.7 + 0.25 * t) * (w < 0 ? 1 + 0.45 * w : 1), 0.7 * t + w * (w > 0 ? 1.5 : 2.1)];
-          }),
-          n.nose,
-        );
-      }
       aV.addAnimal("hamster", {
         coats: {
           hamster: {
@@ -4600,7 +3451,6 @@ function createRig(__rig) {
         ears: wV,
         pose: iV,
         paint: gV,
-        face: uV,
       });
       const cA = (M, _, hA, d, DA) => (
           (M.tail.phase = 1.5 * yq(_, hA, d, (d - hA) * 0.25) * OA.sin((DA * (_ - hA)) / (d - hA))),
@@ -5264,26 +4114,6 @@ function createRig(__rig) {
           XA > 0 && ((n.fillStyle = q.light), n.beginPath(), n.arc(oq.x, oq.y, 5 * XA, 0, JA), n.fill());
         }
       }
-      function SA(n, Y, s, t, { coat: l }) {
-        const q = s.rab.nose,
-          V = t.decal(Y, 0, -0.17, 0.4),
-          r = t.smooth(V(0, 0).f, 0.05, 0.22);
-        if (r <= 0) return;
-        n.globalAlpha *= r;
-        const g = Array.from({ length: 16 }, (C, w) => {
-          const L = (w / 16) * JA,
-            P = VA(L);
-          return V(z(L) * (2.8 + 0.3 * q) * (P < 0 ? 1 + 0.6 * P : 1), 0.6 * q + P * (P > 0 ? 1.4 : 2.3));
-        }).filter((C) => C.ok);
-        g.length > 2 &&
-          ((n.fillStyle = l.nose),
-          n.beginPath(),
-          HA(
-            n,
-            g.map((C) => [C.u, C.v]),
-          ),
-          n.fill());
-      }
       aV.addAnimal("rabbit", {
         kind: "rabbit",
         bubble: 18,
@@ -5350,7 +4180,6 @@ function createRig(__rig) {
         lumps: cA,
         pose: uV,
         paint: _A,
-        face: SA,
       });
       const ZA = OA.sin,
         oA = OA.cos,
@@ -5718,7 +4547,6 @@ function createRig(__rig) {
         fA = (lq, _A, SA) => lq + (_A - lq) * SA,
         eq = (lq) => lq - Iq(lq),
         iq = aV.wrap,
-        cq = (lq, _A) => _A * Math.tanh(lq / _A),
         HA = -JA / 4,
         LA = { left: "pawLeft", right: "pawRight", both: "pawBoth" },
         tA = { left: ["legFL"], right: ["legFR"], both: ["legFL", "legFR"] },
@@ -5894,28 +4722,6 @@ function createRig(__rig) {
           return PA;
         }
       }
-      const tV = { "root.yaw": 1, "root.roll": 1, "root.pitch": 1, "head.yaw": 1, "tail.phase": 1 },
-        fq = { "eyes.phase": 1, "fx.phase": 1, "spinner.phase": 1, "spinner.alpha": 1 },
-        Oq = [];
-      {
-        const lq = aV.rest();
-        for (const _A in lq) for (const SA in lq[_A]) fq[_A + "." + SA] || Oq.push([_A, SA, !!tV[_A + "." + SA]]);
-      }
-      const wV = Oq.length,
-        _q = (lq, _A) => {
-          for (let SA = 0; SA < wV; SA++) _A[SA] = lq[Oq[SA][0]][Oq[SA][1]];
-          return _A;
-        },
-        iV = (lq, _A) => {
-          const SA = QA(1, _A / lq),
-            ZA = SA * SA * SA,
-            oA = ZA * SA,
-            GA = oA * SA;
-          return [1 - 10 * ZA + 15 * oA - 6 * GA, (SA - 6 * ZA + 8 * oA - 3 * GA) * lq];
-        },
-        Tq = (lq, _A) => {
-          for (const SA of _A) lq[SA] = gq(lq[SA], 0, 1);
-        };
       function gV() {
         const lq = VA().clips,
           _A = { C: lq },
@@ -6054,34 +4860,19 @@ function createRig(__rig) {
           yA = "idle",
           tq = null,
           mA = null;
-        const bA = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 },
-          Xq = new Float64Array(wV),
-          zq = new Float64Array(wV),
-          Nq = new Float64Array(wV),
-          Zq = new Float64Array(wV),
-          Aq = new Float64Array(wV);
-        let dq = null,
-          Lq = 1 / 60,
-          nV = 0,
-          SV = 0;
-        const EV = { vx: 0, vz: 0, tx: 0, tz: 0, ax: 0, az: 0 },
-          mV = { x: 0, v: 0 },
-          AV = { yaw: 0, ex: 0, ey: 0, w: 1 },
-          oV = {};
+        const bA = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 }, oV = {};
+        let nV = 0, SV = 0;
         let pV = null;
         const Rq = (i) => i === "spinFall" || i === "purr360",
           BV = (i) => i === "sit" || i === "lieDown" || i === "sleep";
-        function kV(i) {
-          dq = { dur: i, t: 0, fresh: !0 };
-        }
+        const kV = motion.start;
         function VV(i, I, E) {
           if (Rq(pA.name) || pA.name === "lieDown") {
-            const S = Xq[xV];
-            ((q = iq(q + S)), (g = iq(g + S)), (zq[xV] -= S), (Xq[xV] = 0), (V = 0));
+            const S = motion.takeYaw();
+            ((q = iq(q + S)), (g = iq(g + S)), (V = 0));
           }
           ((pA = { name: i, t: E || 0 }), kV(I));
         }
-        const xV = Oq.findIndex((i) => i[0] === "root" && i[1] === "yaw");
         function YV(i, I, E) {
           if (!isFinite(i) || !isFinite(I)) return;
           ((E == null || !isFinite(E)) && (E = lV), (i = gq(i, 0, PA)), (I = gq(I, 0, Uq)));
@@ -6685,20 +5476,8 @@ function createRig(__rig) {
             )
               mA = null;
             else {
-              const sq = B().stretchAt(kA ? 0 : eq(mA.t / ZA.stretch.duration), mA.h),
-                Vq = mA.g;
-              for (const [Mq, Jq] of [
-                ["pelvis", 0.85],
-                ["chest", 0.9],
-                ["head", 0.9],
-                ["earL", 1],
-                ["earR", 1],
-                ["tail", 0.9],
-              ])
-                for (const sV in $[Mq]) $[Mq][sV] = fA($[Mq][sV], sq[Mq][sV], Vq * Jq);
-              for (const Mq of ["legBL", "legBR"]) $[Mq].z += -5 * Vq;
-              for (const Mq of ["legFL", "legFR"])
-                for (const Jq in $[Mq]) $[Mq][Jq] = fA($[Mq][Jq], sq[Mq][Jq], Vq);
+              const reach = B().stretchAt(kA ? 0 : eq(mA.t / ZA.stretch.duration), mA.h);
+              motion.stretch($, reach, mA.g);
             }
           }
           tq &&
@@ -6710,41 +5489,16 @@ function createRig(__rig) {
               ? (tq = null)
               : B().scream($, B().meowAt(tq.t), tq.loud, kA ? 0 : tq.clock));
           const Dq = j ? tA[j.side] : mA && mA.g > 0.02 ? tA.both : [];
-          if ((_q($, Nq), dq)) {
-            if (dq.fresh) {
-              dq.fresh = !1;
-              for (let Vq = 0; Vq < wV; Vq++) {
-                let Mq = Xq[Vq] - Nq[Vq],
-                  Jq = Xq[Vq] - zq[Vq];
-                (Oq[Vq][2] && ((Mq = iq(Mq)), (Jq = iq(Jq))), (Jq /= Lq));
-                const sV = (3 * qq(Mq)) / dq.dur;
-                ((Zq[Vq] = Mq), (Aq[Vq] = Jq * Mq > 0 ? Gq(Jq) * QA(qq(Jq), sV * 0.5) : Gq(Jq) * QA(qq(Jq), sV)));
-              }
-            }
-            dq.t += i;
-            const CA = iV(dq.dur, dq.t),
-              sq = iV(dq.dur * 1.6, dq.t);
-            for (let Vq = 0; Vq < wV; Vq++) {
-              const Mq = Oq[Vq][0] === "tail" ? sq : CA;
-              Nq[Vq] += Zq[Vq] * Mq[0] + Aq[Vq] * Mq[1];
-            }
-            for (let Vq = 0; Vq < wV; Vq++) $[Oq[Vq][0]][Oq[Vq][1]] = Nq[Vq];
-            (Tq($.fx, ["zzz", "hearts", "stars", "impactL", "impactR", "purr", "meow", "loud"]),
-              Tq($.eyes, ["open", "happy", "dizzy"]));
-            for (const Vq of Qq) (($[Vq].curl = gq($[Vq].curl, 0, 1)), $.root.roll || ($[Vq].y = lA($[Vq].y, 0)));
-            dq.t >= dq.dur * 1.6 && (dq = null);
-          }
-          (zq.set(Xq),
-            Xq.set(Nq),
-            (Lq = i),
-            (nV = { sleep: 1, spinFall: 1, purr360: 1 }[KA] ? $.fx.phase : eq(nV + i * 0.35)),
+          const follow = KA === "idle" && !kA ? 1 : KA === "sit" || KA === "loading" ? 0.25 : 0;
+          motion.update($, i, l.x, l.z, V, q, N + H.x * wA.look - t.x, O + H.z * wA.look - t.z,
+            oA, follow, +kA, +!!j);
+          ((nV = { sleep: 1, spinFall: 1, purr360: 1 }[KA] ? $.fx.phase : eq(nV + i * 0.35)),
             ($.fx.phase = nV),
             KA === "spinFall" ? (SV = $.eyes.phase) : ($.eyes.phase = SV),
             (yV += ((uA ? 1 : 0) - yV) * (1 - $A(-i / 0.06))),
             yV < 0.004 ? ((yV = 0), (uq = 0)) : (uq += i * SA.spin),
             ($.spinner.alpha = QA(1, yV * 1.02)),
             ($.spinner.phase = eq(SA.spin0 + uq)),
-            iA($, i, H, N, O, S),
             (hq = lA(0, hq - i / 0.3)));
           const QV = kA ? 0 : 4.5 * Eq(9, 15, qq(V)) * (KA === "idle" ? 1 : 0),
             hV = kA ? 0 : oq + 11 * z(JA * hq) + QV;
@@ -6806,89 +5560,11 @@ function createRig(__rig) {
           const U = ZA[E()],
             m = U.pose(j.t, q),
             D = U.pose(0, q),
-            u = tA[j.side],
+            mask = j.side === "left" ? 1 : j.side === "right" ? 2 : 3,
             k = nA === "idle" ? 0 : 1;
           j.mv = j.mv == null ? k : j.mv + (k - j.mv) * (1 - $A(-I / 0.05));
-          const f = (j.chained ? 1 : Eq(0, 0.1, j.t)) * (1 - Eq(0.76, 1, j.t)),
-            v = j.mv;
-          for (const BA in m) {
-            if (BA === "spinner" || BA === "shadow") continue;
-            if (u.includes(BA)) {
-              for (const AA in m[BA]) i[BA][AA] = fA(i[BA][AA], m[BA][AA], f);
-              continue;
-            }
-            const uA =
-              BA === "fx"
-                ? 1
-                : Qq.includes(BA)
-                  ? 1 - v
-                  : BA === "pelvis"
-                    ? 1 - 0.55 * v
-                    : BA === "root"
-                      ? 1 - 0.6 * v
-                      : BA === "chest"
-                        ? 1 - 0.3 * v
-                        : 1 - 0.15 * v;
-            for (const AA in m[BA]) (BA === "fx" && AA === "phase") || (i[BA][AA] += (m[BA][AA] - D[BA][AA]) * uA);
-          }
-        }
-        function iA(i, I, E, S, U, m) {
-          const D = pA.name,
-            u = D === "idle" && !kA,
-            k = EV;
-          AV.w += ((u ? 1 : D === "sit" || D === "loading" ? 0.25 : 0) - AV.w) * (1 - $A(-I / 0.09));
-          const f = I / 4;
-          for (let sA = 0; sA < 4; sA++)
-            ((k.vx += (l.x - k.vx) * (1 - $A(-f / 0.03))),
-              (k.vz += (l.z - k.vz) * (1 - $A(-f / 0.03))),
-              (k.ax += ((k.vx - k.tx) * 300 - k.ax * 17) * f),
-              (k.az += ((k.vz - k.tz) * 300 - k.az * 17) * f),
-              (k.tx += k.ax * f),
-              (k.tz += k.az * f),
-              (mV.v += ((gq(V, -9, 9) * 0.075 - mV.x) * 210 - mV.v * 13) * f),
-              (mV.x += mV.v * f));
-          if (kA) return;
-          const v = rA(q),
-            BA = z(q),
-            uA = k.tx - k.vx,
-            AA = k.tz - k.vz,
-            N = AV.w,
-            O = cq((uA * BA + AA * v) * 0.02, 6) * N,
-            H = cq((uA * v - AA * BA) * 0.016, 4) * N;
-          ((i.pelvis.z += O * 0.4),
-            (i.chest.z += O * 0.8),
-            (i.head.z += O * 1.35),
-            (i.head.y -= qq(O) * 0.3),
-            (i.chest.y -= qq(O) * 0.15),
-            (i.head.pitch += O * 0.022),
-            (i.pelvis.x += H * 0.3),
-            (i.chest.x += H * 0.6),
-            (i.head.x += H * 1.1),
-            (i.head.roll -= H * 0.02),
-            (i.earL.pitch += lA(0, -O) * 0.02),
-            (i.earR.pitch += lA(0, -O) * 0.02));
-          const aA = cq(mV.x, 0.75) * N;
-          ((i.tail.side -= aA * 0.6), (i.tail.curlSide -= aA * 1.5), (i.tail.curlUp += cq(O * 0.05, 0.3)));
-          const MA = S + E.x * wA.look - t.x,
-            x = U + E.z * wA.look - t.z,
-            gA = OA(MA, x);
-          let TA = 0,
-            NA = 0,
-            Cq = 0;
-          if (u && gA > 0.5 * oA) {
-            const sA = iq(jA(MA, x) - q);
-            ((TA = gq(sA, -0.85, 0.85) * (qq(sA) > 2.6 ? 0.3 : 1)),
-              (NA = gq(sA * 1.4, -1, 1)),
-              (Cq = -gq((oA - gA) / oA, 0, 0.6) + 0.35 * (j ? 1 : 0) * -1));
-          }
-          const K = 1 - $A(-I / 0.055);
-          ((AV.yaw += (TA * 0.8 - AV.yaw) * K),
-            (AV.ex += (NA - AV.ex) * K),
-            (AV.ey += (Cq - AV.ey) * K),
-            (i.head.yaw += AV.yaw * N),
-            (i.head.roll -= AV.yaw * 0.12 * N),
-            (i.eyes.lookX = gq(i.eyes.lookX + AV.ex * N, -1, 1)),
-            (i.eyes.lookY = gq(i.eyes.lookY + AV.ey * N, -1, 1)));
+          const weight = (j.chained ? 1 : Eq(0, 0.1, j.t)) * (1 - Eq(0.76, 1, j.t));
+          motion.strike(i, m, D, mask, weight, j.mv);
         }
         function W(i, I, E, S, U) {
           const m = q + i.root.yaw,
@@ -7079,7 +5755,8 @@ function createRig(__rig) {
             },
           },
         };
-        return (_q(ZA.idle.pose(0), Xq), zq.set(Xq), b);
+        motion.reset(ZA.idle.pose(0));
+        return b;
       }
       const cA = { create: uV, Shake: Wq, TUNE: wA };
       UA.CatController = cA;

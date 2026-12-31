@@ -1,5 +1,5 @@
-// Small deterministic checks for the native motion math, without a JS scene.
-#include "clips.h"
+// Small deterministic checks for the native motion math, without a drawing surface.
+#include "controller.h"
 #include "geometry.h"
 #include "yarn.h"
 #include <cmath>
@@ -163,32 +163,28 @@ static void interruptions() {
 static void yarn() {
     cat::Yarn ball;
     ball.layout(1000,800,1,true);
-    auto snapshot=[&] {
-        std::array<double,cat::Yarn::outputSize> out{};
-        ball.publish(out.data(),1,true,false,true,0);
-        return out;
-    };
+    auto snapshot=[&] { return ball.snapshot(1,true,false,0); };
     const auto start=snapshot();
-    CHECK(start[5]==740 && start[7]==17 && start[9]==15 && start[13]==0);
+    CHECK(start.x==740 && start.radius==17 && start.tail.size()==15 && !start.moving);
     ball.translate(10,20,false);
     const auto moved=snapshot();
-    CHECK(moved[5]==750 && std::abs(moved[6]-start[6]-20)<1e-10);
-    for(int i=17;i<cat::Yarn::outputSize;i+=2) {
-        CHECK(std::abs(moved[i]-start[i]-10)<1e-10);
-        CHECK(std::abs(moved[i+1]-start[i+1]-20)<1e-10);
+    CHECK(moved.x==750 && std::abs(moved.y-start.y-20)<1e-10);
+    for(size_t i=0;i<start.tail.size();++i) {
+        CHECK(std::abs(moved.tail[i].x-start.tail[i].x-10)<1e-10);
+        CHECK(std::abs(moved.tail[i].y-start.tail[i].y-20)<1e-10);
     }
     // Aiming disables pet collisions but must not stop a thrown ball.
     auto tick=[&] { ball.step(1./60,{0,0,1,0},{},-1,0,0,true); };
     ball.hit(ball.centerX(),ball.centerY(),1,0,0);
     tick();
     const auto airborne=snapshot();
-    CHECK(airborne[15]>0 && airborne[13]==1);
+    CHECK(airborne.lift>0 && airborne.moving);
     for(int i=0;i<300;++i) tick();
     const auto settled=snapshot();
-    CHECK(settled[15]==0 && settled[13]==0);
+    CHECK(settled.lift==0 && !settled.moving);
     // At the start of a drag, zero elapsed time is distinct from no grip.
     ball.step(1./60,{0,0,1,0},{true,400,300,1},0,400,300,false);
-    CHECK(ball.centerX()<settled[5] && snapshot()[8]==1);
+    CHECK(ball.centerX()<settled.x && snapshot().behind);
 }
 
 static void smallPets() {
@@ -337,7 +333,41 @@ static void gait() {
     CHECK(p[ChestX]==26*.25 && !feet.feet[0].down && feet.feet[1].down);
 }
 
+static void controller() {
+    Shake shake;
+    CHECK(!shake.add({0,0,0}));
+    CHECK(!shake.add({60,0,180}));
+    CHECK(!shake.add({57,0,190})); // jitter below the reversal threshold
+    CHECK(shake.add({0,0,360}));
+    CHECK(shake.add({60,0,540}));
+    CHECK(shake.read(540).kind==Shake::None);
+    CHECK(shake.add({0,0,720}));
+    auto soft=shake.read(720);
+    CHECK(soft.kind==Shake::Soft && soft.count==3 && soft.x==30 && soft.length==60);
+    CHECK(shake.read(960).count==0);
+    shake={};
+    for(int i=0;i<=30;++i) shake.add({i%2?100.:0.,0,40.*i});
+    auto hard=shake.read(1200);
+    CHECK(hard.kind==Shake::Hard && hard.count==24);
+
+    Controller c(Gait::Cat,{400,320},1);
+    c.layout(800,640,1);
+    c.move({400,320,0});
+    for(auto side:{Controller::Left,Controller::Right,Controller::Both,Controller::Left,Controller::Right})
+        c.press(side,{400,320,0});
+    std::vector<int> hits;
+    for(int i=1;i<=80;++i) {
+        auto& out=c.update(.02,i*20,Gait::Cat,false);
+        if(out.hit) hits.push_back(out.hit);
+    }
+    CHECK((hits==std::vector<int>{1,2,3,2}));
+    c.trigger(Clip::SpinFall);
+    CHECK(c.update(.02,1620,Gait::Cat,false).state==Clip::SpinFall);
+    CHECK(!c.grab(2,0) && !c.call(1));
+}
+
 int main() {
+    controller();
     clips();
     overlays();
     effects();

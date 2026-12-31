@@ -1,4 +1,4 @@
-// Walk/run clips and world-space paw contacts, adapted from Cat Cursor's rig.js.
+// Walk/run clips and world-space paw contacts, adapted from Cat Cursor by Bitan Paul.
 #include "gait.h"
 #include "rig_math.h"
 
@@ -32,7 +32,7 @@ Paw pawAt(int i,double time,bool run,bool hop) {
 }
 
 // Every third sample of the original 72-sample envelope is also a phase
-// candidate. Only paws, not 24 complete script poses, are needed at a switch.
+// candidate. Only paws, not 24 complete poses, are needed at a switch.
 struct Cycle {
     struct Sample { double y,z; };
     Sample candidates[24][4];

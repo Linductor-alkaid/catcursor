@@ -19,7 +19,7 @@ enum FaceChannel {
     EyeAz, EyeEl, EyeRadius, EyeWidth, SpinEl, SpinRadius, SpokeLength, SpokeWidth,
     EyeColor, LidColor, PupilColor, MouthColor, NoseColor, Muzzle, SpinFrom, SpinTo=SpinFrom+3
 };
-// Per-canvas working set: no pixel loops retain pointers into the script heap.
+// Per-canvas working set shared by live frames and gallery previews.
 struct Geometry {
     static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
     static constexpr int maxSamples=150;

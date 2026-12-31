@@ -5,7 +5,7 @@ $dist = Join-Path $root 'dist'
 # Package the two executables and the exact assets from this checkout.
 # Ignore unrelated content and previous versions in the output directory.
 $names = @('CatCursor.exe', 'CatCursorStudio.exe', 'README.md', 'LICENSE', 'EUI-NEO-LICENSE.txt',
-           'QuickJS-LICENSE.txt', 'PlutoVG-LICENSE.txt', 'assets\Font Awesome 7 Free-Solid-900.otf',
+           'PlutoVG-LICENSE.txt', 'assets\Font Awesome 7 Free-Solid-900.otf',
            'assets\JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf')
 $names += @(Get-ChildItem -LiteralPath (Join-Path $root 'assets') -File -Recurse |
     Where-Object { $_.Extension -in '.png', '.mp3' } |

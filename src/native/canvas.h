@@ -1,18 +1,16 @@
 #pragma once
 
 #include <memory>
-#include <quickjs.h>
 
 namespace cat {
-class Yarn;
+class Rig;
 struct Bitmap;
 
-// The JS context owns the runtime and must outlive the drawing context.
 class Canvas {
 public:
-    Canvas(JSContext* ctx,Yarn& yarn);
+    Canvas();
     ~Canvas();
-    JSValue object() const; // Borrowed, reused across frames.
+    void draw(const Rig& rig,bool yarn,double x,double y,double flash);
     void begin(Bitmap& bitmap);
     void preview(int coat,int clip,int direction,int frame,bool bones,int side);
     void end();

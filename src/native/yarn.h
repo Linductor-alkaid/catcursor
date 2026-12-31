@@ -7,7 +7,13 @@ namespace cat {
 // rotation and string, even on ticks that never acquire a drawing surface.
 class Yarn {
 public:
-    static constexpr int segments=15, outputSize=17+2*segments;
+    static constexpr int segments=15;
+    struct Snapshot {
+        struct Pixel { double x,y; };
+        double x,y,radius,floorY,lift;
+        bool behind,moving;
+        std::array<Pixel,segments> tail;
+    };
     struct Pet { double x,y,scale,yaw; };
     struct Grip { bool active; double x,y,amount; };
     double centerX() const { return x; }
@@ -20,7 +26,7 @@ public:
     void release(bool stop);
     void drop() { contact=foreground=false; }
     void step(double dt,Pet pet,Grip grip,double held,double hotX,double hotY,bool aiming);
-    void publish(double* out,double dpi,bool enabled,bool demo,bool hasPet,double petY) const;
+    Snapshot snapshot(double dpi,bool enabled,bool demo,double petY) const;
     void draw(plutovg_canvas* canvas) const;
 private:
     struct Point { double x,z; };

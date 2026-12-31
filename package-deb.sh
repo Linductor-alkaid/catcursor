@@ -26,7 +26,7 @@ install -Dm644 "packaging/$id.desktop" "$usr/share/applications/$id.desktop"
 install -Dm644 dist/assets/cat.png "$usr/share/icons/hicolor/256x256/apps/$id.png"
 /usr/bin/python3 packaging/cursor.py "$usr/share/icons/CatCursor"
 install -m644 LICENSE "$doc/copyright"
-install -m644 LICENSE dist/README.md dist/EUI-NEO-LICENSE.txt dist/QuickJS-LICENSE.txt dist/PlutoVG-LICENSE.txt "$doc/"
+install -m644 LICENSE dist/README.md dist/EUI-NEO-LICENSE.txt dist/PlutoVG-LICENSE.txt "$doc/"
 cat >"$tmp/debian/control" <<'EOF'
 Source: catcursor
 Section: utils

@@ -15,8 +15,8 @@ set(EUI_RENDER_BACKEND opengl CACHE STRING "")
 # 未签名或不在安全目录运行时 Windows 不会授予 UIAccess，程序仍可正常运行并回退。
 option(CATCURSOR_UIACCESS "Request the UIAccess token for the desktop overlay" OFF)
 
-# On Linux both executables use the same private engine, including the embedded
-# rig, audio and rasterizer. Compile its bundled static dependencies as PIC too.
+# On Linux both executables use the same private engine, including the animation
+# controller, audio and rasterizer. Compile its bundled static dependencies as PIC too.
 set(engine_type STATIC)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(engine_type SHARED)
@@ -51,24 +51,10 @@ set_property(GLOBAL PROPERTY EUI_NEO_APP_ASSETS_DIR "")
 set_property(GLOBAL PROPERTY EUI_NEO_APP_ICON_RESOURCE "")
 set(native src/native)
 
-# The live controller runs only the compiled-in rig, with no DOM or system modules.
 include(FetchContent)
-FetchContent_Declare(quickjs GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
-    GIT_TAG 1be9d97be830a174ac53ff64fa3d819d264c62df GIT_SUBMODULES "" SOURCE_SUBDIR unused)
 FetchContent_Declare(plutovg GIT_REPOSITORY https://github.com/sammycage/plutovg.git
     GIT_TAG e37550c3e921957a62b369d9315897c5695ab050 SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(quickjs plutovg)
-add_library(cat_script STATIC ${quickjs_SOURCE_DIR}/quickjs.c ${quickjs_SOURCE_DIR}/dtoa.c
-    ${quickjs_SOURCE_DIR}/libregexp.c ${quickjs_SOURCE_DIR}/libunicode.c)
-target_include_directories(cat_script PUBLIC "${quickjs_SOURCE_DIR}")
-set_target_properties(cat_script PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_compile_definitions(cat_script PRIVATE _GNU_SOURCE)
-if(WIN32)
-    target_compile_definitions(cat_script PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
-else()
-    find_package(Threads REQUIRED)
-    target_link_libraries(cat_script PUBLIC m Threads::Threads)
-endif()
+FetchContent_MakeAvailable(plutovg)
 set(PLUTOVG_BUILD_EXAMPLES OFF CACHE BOOL "")
 set(PLUTOVG_ENABLE_IMAGE_WRITE OFF CACHE BOOL "")
 set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON CACHE BOOL "")
@@ -78,20 +64,8 @@ add_subdirectory("${plutovg_SOURCE_DIR}" "${plutovg_BINARY_DIR}" EXCLUDE_FROM_AL
 # again for every narrow band. This changes neither coverage nor precision.
 target_compile_definitions(plutovg PRIVATE PVG_FT_MINIMUM_POOL_SIZE=65536)
 
-# Embed the two headless scripts as UTF-8 bytes. Keep lines short for MSVC.
-set(script_bytes "")
-string(REPEAT "........" 16 line)
-foreach(script rig scene)
-    set(file "${CMAKE_CURRENT_SOURCE_DIR}/${native}/${script}.js")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
-    file(READ "${file}" hex HEX)
-    string(REGEX REPLACE "(${line})" "\\1\n" hex "${hex}")
-    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-    string(APPEND script_bytes "${bytes}\n")
-endforeach()
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
-    CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
-set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/motion_bridge.cpp
+set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/controller.cpp
+    ${native}/gesture.cpp ${native}/scene.cpp
     ${native}/keyframes.cpp ${native}/clips.cpp
     ${native}/canvas.cpp ${native}/layers.cpp ${native}/effects.cpp ${native}/bubble.cpp
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
@@ -104,8 +78,8 @@ if(MSVC)
 else()
     set_source_files_properties(${animation_sources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
-target_include_directories(cat_engine PUBLIC ${native} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(cat_engine PRIVATE eui::neo cat_script plutovg eui_zlib)
+target_include_directories(cat_engine PUBLIC ${native})
+target_link_libraries(cat_engine PRIVATE eui::neo plutovg eui_zlib)
 if(engine_type STREQUAL "SHARED")
     set_target_properties(cat_engine PROPERTIES OUTPUT_NAME catcursor_engine NO_SONAME ON)
     # Keep bundled third-party symbols private to the engine.
@@ -146,6 +120,7 @@ if(WIN32)
     add_executable(tray_test tests/tray.cpp ${tray_sources})
     target_link_libraries(tray_test PRIVATE cat_engine gdiplus shlwapi dwmapi shcore)
 else()
+    find_package(Threads REQUIRED)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LINUX_DESKTOP REQUIRED IMPORTED_TARGET gtk+-3.0 ayatana-appindicator3-0.1
         xi xfixes x11 libpulse-mainloop-glib)
@@ -177,7 +152,6 @@ set_tests_properties(engine PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE
 install(TARGETS CatCursor CatCursorStudio RUNTIME DESTINATION .)
 install(FILES LICENSE packaging/README.md DESTINATION .)
 install(FILES "${EUI_NEO_DIR}/LICENSE" DESTINATION . RENAME EUI-NEO-LICENSE.txt)
-install(FILES "${quickjs_SOURCE_DIR}/LICENSE" DESTINATION . RENAME QuickJS-LICENSE.txt)
 install(FILES "${plutovg_SOURCE_DIR}/LICENSE" DESTINATION . RENAME PlutoVG-LICENSE.txt)
 install(FILES "${EUI_NEO_DIR}/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"
     "${EUI_NEO_DIR}/assets/Font Awesome 7 Free-Solid-900.otf" DESTINATION assets)

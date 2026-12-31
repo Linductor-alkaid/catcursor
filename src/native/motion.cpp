@@ -1,4 +1,4 @@
-// Cat Cursor clip interpolation and controller dynamics, adapted from rig.js.
+// Cat Cursor clip interpolation and controller dynamics by Bitan Paul.
 #include "motion.h"
 #include "rig_math.h"
 #include <stdexcept>

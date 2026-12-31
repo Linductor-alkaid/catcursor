@@ -227,19 +227,19 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 ## 开发与回归测试
 
-首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。QuickJS-NG 和 PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_QUICKJS` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
+首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐两份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
 
-[clips.cpp](src/native/clips.cpp) 实现 16 个动作的采样，以及猫、犬、巴哥、腊肠犬、仓鼠和兔子的动作变体。[keyframes.cpp](src/native/keyframes.cpp) 定义关键姿态、命中点和各组通道的延时曲线，所有场景共享同一份只读数据。实时播放与 Studio 图鉴共用采样器。图鉴从 [clips.h](src/native/clips.h) 的动作目录读取帧数、时长和循环方式，独立采样和绘制，不经过 JS 动作回调，也不覆盖实时快照。
+[clips.cpp](src/native/clips.cpp) 实现 16 个动作的采样，以及猫、犬、巴哥、腊肠犬、仓鼠和兔子的动作变体。[keyframes.cpp](src/native/keyframes.cpp) 定义关键姿态、命中点和各组通道的延时曲线，所有场景共享同一份只读数据。实时播放与 Studio 图鉴共用采样器。图鉴从 [clips.h](src/native/clips.h) 的动作目录读取帧数、时长和循环方式，独立采样和绘制，不覆盖实时快照。
 
 [motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。指针追随、转向、冲刺与后退避让也在这里按最长 6 ms 的子步计算。[gait.cpp](src/native/gait.cpp) 生成各物种的走跑姿态，处理步态切换、步幅、腾空、四爪贴地、补步和拍爪或拖拽时的落点修正。每种足迹用 72 个相位样本计算步幅中点和腾空区间，切步时从中选取 24 组足端坐标匹配当前落点，无需重新生成完整姿态。
 
 [pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[dog.cpp](src/native/dog.cpp) 计算三种犬的体型、垂耳、下颌与舌头。轮廓采样与 [markings.cpp](src/native/markings.cpp) 的分层绘制共用同一组耳朵和口鼻剖面，后者还处理犬类色块、眉斑和遮挡。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 在快照上调整仓鼠和兔子的体型、抬爪、眨眼和尾部姿态，计算耳朵、脸颊与鼻子的动作，处理斑块、遮挡和分层绘制。
 
-实时更新在基础动作上依次叠加拍爪、拉伸和叫声，再处理过渡、落脚和特效。所有动作的 70 个通道都留在 C++，绘制直接读取最终姿态快照。[layers.cpp](src/native/layers.cpp) 按角色选择体型、配色和绘制顺序，毛色填充与斑纹裁剪共用轮廓。[effects.cpp](src/native/effects.cpp) 和 [bubble.cpp](src/native/bubble.cpp) 直接读取骨骼和姿态，绘制星星、爱心、呼噜、击爪、睡眠标记、叫声气泡和骨骼预览，不再把关节坐标传回 JS。
+实时更新在基础动作上依次叠加拍爪、拉伸和叫声，再处理过渡、落脚和特效。所有动作的 70 个通道都留在 C++，绘制直接读取最终姿态快照。[layers.cpp](src/native/layers.cpp) 按角色选择体型、配色和绘制顺序，毛色填充与斑纹裁剪共用轮廓。[effects.cpp](src/native/effects.cpp) 和 [bubble.cpp](src/native/bubble.cpp) 直接读取骨骼和姿态，绘制星星、爱心、呼噜、击爪、睡眠标记、叫声气泡和骨骼预览。
 
 [yarn_physics.cpp](src/native/yarn_physics.cpp) 计算毛线球的碰撞、抓取跟随、滚动、反弹和 15 个绳点的位置。每个场景独立保存球和绳子的状态，[yarn.cpp](src/native/yarn.cpp) 绘制时直接读取这份状态。
 
-引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 负责手势识别、动作队列和控制器状态切换，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 传入动作编号、时间和交互参数。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示、音效事件和场景调度。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
+[gesture.cpp](src/native/gesture.cpp) 根据连续折返的方向、长度和速度区分轻摇和猛摇。[controller.cpp](src/native/controller.cpp) 处理动作切换、连击队列、休息与唤醒，向绘制层提供最终姿态。[scene.cpp](src/native/scene.cpp) 管理输入、拖放、互动演示和音效事件，按最长 50 ms 的时间步推进控制器与毛线球。引擎不再嵌入 JavaScript 或依赖脚本运行时。GNOME Shell 扩展和测试探针仍使用 JavaScript，不参与动画计算或宠物绘制。
 
 Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
@@ -273,8 +273,8 @@ CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
-- CTest 的 `motion` 直接检查 C++ 的冲击关键帧、部件延时、跨角度混合、镜像和过渡中断、指针追随和转向、走跑切换、落脚顺序、缩放平移、拍爪与拖拽、毛线球的平移、击打与抓取、犬类垂耳与口鼻、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建脚本场景。
-- CTest 的 `native_only` 检查桌面程序和 Studio：Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
+- CTest 的 `motion` 直接检查 C++ 的摇动识别、连击队列、冲击关键帧、部件延时、跨角度混合、镜像和过渡中断、指针追随和转向、走跑切换、落脚顺序、缩放平移、拍爪与拖拽、毛线球的平移、击打与抓取、犬类垂耳与口鼻、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建绘图表面。
+- CTest 的 `native_only` 扫描产物中的脚本引擎标记。Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
 - `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，并确认跟随模式未启动 Studio 或加载 WebKit。
 - `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、是否引入浏览器依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
@@ -290,11 +290,11 @@ git worktree add --detach .cache/animation/reference f1c873c
 (cd .cache/animation/reference && ./build.sh)
 ./build.sh
 cmake --build .cache/native-linux --target cat_replay
-python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery --pursuit --gait --effects
+python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery --pursuit --gait --effects --controller
 ```
 
 - 同一回放程序分别加载两版库，向 7 个角色输入固定时间步、指针轨迹、拖拽、点击和 11 种互动，覆盖 100%、150%、200% 屏幕缩放。每个角色另有 320 帧连续操作，覆盖拍爪连击、滚轮、加载、拖放、休息与唤醒。逐帧比较位置、动作状态、毛线轨迹、图层边界和完整 BGRA 字节，任一差异即失败。
-- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。`--gait` 另加 1,568 帧，检查慢行、冲刺、急停和拍爪期间切换角色与缩放，全程不重置控制器。`--effects` 另加 756 帧，检查毛线球召回闪光、加载、音量变化触发的叫声、角色切换和穿插绘制的骨骼预览。五个选项同时启用共对照 34,944 帧，不改变性能测试的工作量。
+- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。`--gait` 另加 1,568 帧，检查慢行、冲刺、急停和拍爪期间切换角色与缩放，全程不重置控制器。`--effects` 另加 756 帧，检查毛线球召回闪光、加载、音量变化触发的叫声、角色切换和穿插绘制的骨骼预览。`--controller` 另加 3,584 帧，用实际指针折返触发轻摇和猛摇，检查睡眠与唤醒、冲刺连击、反向滚轮、长按与毛线球演示。六个选项同时启用共对照 38,528 帧，不改变性能测试的工作量。
 - 对照通过后，固定在同一逻辑 CPU 上，两版进程在每批开始前同步，依次运行同一小段操作（4 帧移动、6 帧互动或 320 帧仅更新），按角色和轮次交换先后顺序，通信不计时。每轮普通 742 帧、高精度 140 帧，整帧耗时包含输入处理、动画更新及宠物与毛线球绘制。不计初始化、预热、像素对照、图鉴和系统合成。另将连续操作重复 3 次（每轮 6,720 帧），只计输入与 `Engine::tick`，不调用绘制，不计入整帧合计。
 - 默认 5 轮，普通、高精度、整帧合计和仅更新四项都须每帧平均耗时的轮间中位数下降且过半轮次更快，否则返回非零。可用 `--cpu` 指定核心、`--rounds` 增加轮次。分阶段迁移时，先备份上阶段通过验收的库并将其作为第一个参数，再单独与迁移前基线比较。
 
@@ -303,7 +303,7 @@ python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-cl
 ```bash
 python3 tests/prepare-animation-control.py .cache/animation/js-control
 (cd .cache/animation/js-control && ./build.sh)
-python3 tests/compare-animation.py .cache/animation/js-control/dist dist --pursuit --gait --effects --rounds 7
+python3 tests/compare-animation.py .cache/animation/js-control/dist dist --pursuit --gait --effects --controller --rounds 7
 ```
 
 ## 原作、来源与许可
@@ -311,6 +311,6 @@ python3 tests/compare-animation.py .cache/animation/js-control/dist dist --pursu
 - **原作**　[Cat Cursor](https://cat-cursor-xi.vercel.app/) · [Bitan Paul / @bitan_builds](https://x.com/bitan_builds)。喜欢小猫，请到原站体验、分享原作链接并支持作者。两个平台的托盘菜单都提供支持原版的入口。
 - **动作和资源来源**　骨骼、动作控制、毛线球和音效改编自[固定版本的原作存档](https://github.com/w1258729725-hub/cat-cursor-windows/tree/e8d32b92fdbdf9a020b9dab3572cd7c4edb4b880/research/site)。完整网页和旧版字体许可保留在 [v0.3.7](https://github.com/sudoevolve/catcursor-personal/tree/v0.3.7)。本地版开放了存档中已有动画但标记为即将推出的五种动物，不代表原站当前发布状态。
 - **字体和图标**　原生版所用的字体、图标字体来自 EUI-NEO，遵循各自上游许可。
-- **原生组件**　[EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9)、[QuickJS-NG](https://github.com/quickjs-ng/quickjs) 和 [PlutoVG](https://github.com/sammycage/plutovg) 各自遵循上游许可。构建所用提交见 [CMakeLists.txt](CMakeLists.txt)。
+- **原生组件**　[EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9) 和 [PlutoVG](https://github.com/sammycage/plutovg) 各自遵循上游许可。构建所用提交见 [CMakeLists.txt](CMakeLists.txt)。
 
 **本项目仅供个人学习，未确认原作素材的再发布授权。** [个人学习许可](LICENSE) 仅覆盖本仓库有权授权的原创部分，不授予原版网页、角色、美术、音效等素材的再分发权。请勿打包传播、售卖或用于商业产品。

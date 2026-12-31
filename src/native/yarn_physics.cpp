@@ -136,12 +136,10 @@ void Yarn::step(double dt,Pet p,Grip grip,double held,double hotX,double hotY,bo
         anchor=tip; limit=radius*.24;
     }
 }
-void Yarn::publish(double* out,double dpi,bool enabled,bool demo,bool hasPet,double petY) const {
-    out[5]=x*dpi; out[6]=centerY()*dpi; out[7]=radius*dpi;
-    out[8]=foreground || !hasPet || z*se<=petY;
-    out[9]=segments;
-    out[13]=enabled && (hypot(vx,vz)>.01 || y>0 || vy!=0 || demo);
-    out[14]=z*se*dpi-radius*ce*dpi; out[15]=y*dpi;
-    for(int i=0;i<segments;++i) { out[17+2*i]=thread[i].x*dpi; out[18+2*i]=thread[i].z*se*dpi; }
+Yarn::Snapshot Yarn::snapshot(double dpi,bool enabled,bool demo,double petY) const {
+    Snapshot out{x*dpi,centerY()*dpi,radius*dpi,z*se*dpi-radius*ce*dpi,y*dpi,
+                 foreground || z*se<=petY,enabled && (hypot(vx,vz)>.01 || y>0 || vy!=0 || demo),{}};
+    for(int i=0;i<segments;++i) out.tail[i]={thread[i].x*dpi,thread[i].z*se*dpi};
+    return out;
 }
 } // namespace cat

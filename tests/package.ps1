@@ -34,7 +34,7 @@ try {
     foreach ($file in $files) {
         $name = $file.FullName.Substring($temp.Length + 1)
         if ($name -eq 'Uninstall.exe') { continue }
-        if (!$names.Remove($name) -or $name -notmatch '^(CatCursor(Studio)?\.exe|LICENSE|README\.md|(QuickJS|PlutoVG|EUI-NEO)-LICENSE\.txt|assets\\(audio\\\w+\.mp3|\w+\\(actions|badge)\.png|cat\.png|[^\\]+\.(ttf|otf)))$') {
+        if (!$names.Remove($name) -or $name -notmatch '^(CatCursor(Studio)?\.exe|LICENSE|README\.md|(PlutoVG|EUI-NEO)-LICENSE\.txt|assets\\(audio\\\w+\.mp3|\w+\\(actions|badge)\.png|cat\.png|[^\\]+\.(ttf|otf)))$') {
             throw "Unexpected package entry $name"
         }
         $expected = (Get-FileHash -LiteralPath (Join-Path $dist $name)).Hash

@@ -10,7 +10,7 @@ inline Vec3 sub(Vec3 a, Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
 inline Vec3 mul(Vec3 v, double k) { return {v.x*k,v.y*k,v.z*k}; }
 inline double dot(Vec3 a, Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 inline Vec3 cross(Vec3 a, Vec3 b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
-// QuickJS Math.hypot reduces left to right, not the C++ three-argument overload.
+// Preserve the original reduction: left to right, not the C++ three-argument overload.
 inline double norm(Vec3 a) { return std::hypot(std::hypot(a.x,a.y),a.z); }
 inline Vec3 unit(Vec3 a, Vec3 fallback={0,0,1}) {
     const double n=norm(a);

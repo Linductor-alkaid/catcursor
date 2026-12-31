@@ -1,9 +1,7 @@
 #include "engine.h"
 #include "canvas.h"
 #include "clips.h"
-#include "motion_bridge.h"
-#include "yarn.h"
-#include "rig.h"
+#include "scene.h"
 #include "eui/audio.h"
 #include <algorithm>
 #include <cmath>
@@ -93,74 +91,6 @@ void Settings::save() const {
     fs::remove(temp,ec);
 }
 
-namespace {
-// See scene.js dispatch(). No filesystem, network or timer modules are loaded.
-enum Command { Reset, Layout, Recall, Move, Button, Wheel, Volume, Busy,
-               Action, Hold, Tick, Translate, DrawPet, DrawToy };
-struct Rig {
-    // See scene.js publish(): 17 scene values and 15 projected yarn points.
-    static constexpr int tail=17;
-    double result[Yarn::outputSize]{};
-    std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime{JS_NewRuntime(),JS_FreeRuntime};
-    std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context{nullptr,JS_FreeContext};
-    Yarn yarn;
-    std::unique_ptr<Canvas> canvas;
-    std::unique_ptr<MotionBridge> motion;
-    JSValue dispatch=JS_UNDEFINED;
-
-    void check(JSValue v) {
-        if(!JS_IsException(v)) return;
-        auto* ctx=context.get();
-        auto ex=JS_GetException(ctx);
-        auto text=JS_ToCString(ctx,ex);
-        std::string message=text ? text : "Cat Cursor rig exception";
-        if(text) JS_FreeCString(ctx,text);
-        auto trace=JS_GetPropertyStr(ctx,ex,"stack");
-        if(JS_IsString(trace)) {
-            text=JS_ToCString(ctx,trace);
-            if(text) { message+="\n"; message+=text; JS_FreeCString(ctx,text); }
-        }
-        JS_FreeValue(ctx,trace);
-        JS_FreeValue(ctx,ex);
-        throw std::runtime_error(message);
-    }
-    Rig() {
-        if(!runtime) throw std::bad_alloc();
-        JS_SetMemoryLimit(runtime.get(),64*1024*1024);
-        JS_SetMaxStackSize(runtime.get(),512*1024);
-        context.reset(JS_NewContext(runtime.get()));
-        auto* ctx=context.get();
-        if(!ctx) throw std::bad_alloc();
-        canvas=std::make_unique<Canvas>(ctx,yarn);
-        motion=std::make_unique<MotionBridge>(ctx,yarn);
-        auto factory=JS_Eval(ctx,reinterpret_cast<const char*>(catRig),sizeof(catRig)-1,
-                             "CatCursor",JS_EVAL_TYPE_GLOBAL);
-        check(factory);
-        JSValue args[]={JS_NewArrayBuffer(ctx,reinterpret_cast<uint8_t*>(result),sizeof(result),
-                                        0,nullptr,nullptr,false),canvas->object(),motion->object()};
-        dispatch=JS_Call(ctx,factory,JS_UNDEFINED,3,args);
-        JS_FreeValue(ctx,args[0]);
-        JS_FreeValue(ctx,factory);
-        check(dispatch);
-    }
-    ~Rig() { JS_FreeValue(context.get(),dispatch); }
-    std::string call(Command command, double a=0,double b=0,double c=0,double d=0,double e=0,double f=0) {
-        auto* ctx=context.get();
-        JSValue args[]={JS_NewInt32(ctx,command),JS_NewFloat64(ctx,a),JS_NewFloat64(ctx,b),
-            JS_NewFloat64(ctx,c),JS_NewFloat64(ctx,d),JS_NewFloat64(ctx,e),JS_NewFloat64(ctx,f)};
-        auto v=JS_Call(ctx,dispatch,JS_UNDEFINED,7,args);
-        check(v);
-        std::string name;
-        if(JS_IsString(v)) {
-            auto text=JS_ToCString(ctx,v);
-            if(text) { name=text; JS_FreeCString(ctx,text); }
-        }
-        JS_FreeValue(ctx,v);
-        return name;
-    }
-};
-} // namespace
-
 struct Engine::State {
     std::vector<Area> areas;
     Area viewport{0,0,1920,1080};
@@ -172,6 +102,8 @@ struct Engine::State {
     bool moving=true, placed=false, initialFlash=false, loading=false, enabled=false;
     int scale=-1,coat=-1;
     std::unique_ptr<Rig> rig;
+    Canvas canvas;
+    Yarn::Snapshot ball{};
     std::unique_ptr<eui::audio::Player> audio;
     void play(const Settings& settings, const std::string& file) {
         if(file.empty() || !settings.sound) return;
@@ -183,27 +115,28 @@ struct Engine::State {
         if(!rig || (s.scale==scale && s.coat==coat && s.yarn==enabled)) return;
         interrupt();
         enabled=s.yarn; scale=s.scale; coat=s.coat;
-        rig->call(Layout,viewport.right-origin.x,viewport.bottom-origin.y,dpi,scale*.01,enabled,coat);
+        rig->layout(viewport.right-origin.x,viewport.bottom-origin.y,dpi,scale*.01,enabled,coat);
     }
     void read(Scene& s) {
-        const auto* a=rig->result;
-        s.pet=origin+Point{float(a[0]),float(a[1])};
-        s.scale=float(a[2]);
-        s.yaw=float(a[3]);
-        s.clip=int(a[4]);
-        const auto next=origin+Point{float(a[5]),float(a[6])};
-        bool dirty=next.x!=s.ball.x || next.y!=s.ball.y || s.radius!=float(a[7]) ||
-                   s.tail.size()!=size_t(a[9]) || s.lift!=float(a[15]) || a[13]!=0;
-        s.ball=next; s.radius=float(a[7]); s.ballBehind=a[8]!=0;
-        s.tail.resize(size_t(a[9]));
+        const auto& out=rig->animal().output();
+        s.pet=origin+Point{float(out.pet.x*dpi),float(out.pet.y*dpi)};
+        s.scale=float(out.pet.scale*dpi);
+        s.yaw=float(out.pet.yaw);
+        s.clip=int(out.state);
+        ball=rig->snapshot();
+        const auto next=origin+Point{float(ball.x),float(ball.y)};
+        bool dirty=next.x!=s.ball.x || next.y!=s.ball.y || s.radius!=float(ball.radius) ||
+                   s.tail.size()!=ball.tail.size() || s.lift!=float(ball.lift) || ball.moving;
+        s.ball=next; s.radius=float(ball.radius); s.ballBehind=ball.behind;
+        s.tail.resize(ball.tail.size());
         for(size_t i=0;i<s.tail.size();++i) {
-            auto t=origin+Point{float(a[Rig::tail+i*2]),float(a[Rig::tail+i*2+1])};
+            auto t=origin+Point{float(ball.tail[i].x),float(ball.tail[i].y)};
             if(length(t-s.tail[i])>.001f) dirty=true;
             s.tail[i]=t;
         }
         if(dirty) ++s.ballRevision;
-        s.dragging=a[10]!=0; s.grip=float(a[11]);
-        s.hits=unsigned(a[12]); s.lift=float(a[15]);
+        s.dragging=rig->dragging(); s.grip=float(out.grip.amount);
+        s.hits=rig->hits; s.lift=float(ball.lift);
     }
 };
 Engine::Engine():state(std::make_unique<State>()) {}
@@ -235,9 +168,9 @@ void Engine::reset(Point p) {
     if(!s.rig) s.rig=std::make_unique<Rig>();
     s.sync(settings);
     scene.pointer=p;
-    s.rig->call(Reset,p.x-s.origin.x,p.y-s.origin.y);
-    s.rig->call(Busy,s.loading);
-    s.rig->call(Tick,.0001);
+    s.rig->reset(p.x-s.origin.x,p.y-s.origin.y);
+    s.rig->loading=s.loading;
+    s.rig->tick(.0001);
     s.read(scene);
     s.interrupt();
     scene.sleepFrame=-1;
@@ -251,7 +184,7 @@ void Engine::recall(Point p,bool flash) {
     if(!s.rig) return;
     s.sync(settings);
     p=contain(p,s.areas,scene.radius+5*s.dpi);
-    s.rig->call(Recall,p.x-s.origin.x,p.y-s.origin.y);
+    s.rig->recall(p.x-s.origin.x,p.y-s.origin.y);
     s.read(scene);
     scene.flash=flash?1.4f:0;
     ++scene.ballRevision;
@@ -261,7 +194,7 @@ void Engine::move(Point p) {
     if(!s.rig) { reset(p); return; }
     if(length(p-scene.pointer)<.001f) return;
     scene.pointer=p;
-    s.rig->call(Move,p.x-s.origin.x,p.y-s.origin.y);
+    s.rig->move(p.x-s.origin.x,p.y-s.origin.y);
     s.interrupt();
 }
 bool Engine::hit(Point p) const {
@@ -273,36 +206,36 @@ bool Engine::hit(Point p) const {
 void Engine::button(Point p,int button,bool down,bool ctrl) {
     move(p);
     state->sync(settings);
-    state->rig->call(Button,button,down,ctrl);
+    state->rig->button(button,down,ctrl);
     state->read(scene);
     state->interrupt();
 }
 void Engine::hold(bool grab) {
     state->interrupt();
-    if(state->rig) state->rig->call(Hold,grab);
+    if(state->rig) state->rig->hold(grab);
 }
 void Engine::wheel(float delta) {
     state->interrupt();
-    if(state->rig) state->rig->call(Wheel,delta);
+    if(state->rig) state->rig->wheel(delta);
 }
 void Engine::volume(int value) {
     state->interrupt();
     const int before=scene.volume;
     scene.volume=std::clamp(value,-1,100);
     state->volumeTime=1.35f;
-    if(state->rig) state->rig->call(Volume,value>=0 && value>before);
+    if(state->rig) state->rig->volume(value>=0 && value>before);
 }
 void Engine::busy(bool on) {
     state->interrupt();
     state->loading=on;
-    if(state->rig) state->rig->call(Busy,on);
+    if(state->rig) state->rig->loading=on;
 }
 void Engine::action(int i) {
     state->interrupt();
     if(i<0 || i>=int(std::size(labels)) || !state->rig) return;
     if(i==4) settings.yarn=true;
     state->sync(settings);
-    state->rig->call(Action,i);
+    state->rig->action(i);
 }
 void Engine::tick(float dt) {
     if(!(dt>0) || !state->rig) return;
@@ -325,15 +258,14 @@ void Engine::tick(float dt) {
         elapsed=steps/20.;
         s.sleepRemainder-=elapsed;
     } else s.interrupt();
-    auto sound=s.rig->call(Tick,elapsed);
+    auto sound=s.rig->tick(elapsed);
     s.read(scene);
     ++scene.revision;
-    const auto* a=s.rig->result;
     if(settings.yarn && !scene.dragging && !s.areas.empty()) {
-        Point floor={scene.ball.x,s.origin.y+float(a[14])};
+        Point floor={scene.ball.x,s.origin.y+float(s.ball.floorY)};
         Point delta=contain(floor,s.areas,scene.radius+5*s.dpi)-floor;
         if(length(delta)>.001f) {
-            s.rig->call(Translate,delta.x,delta.y);
+            s.rig->translate(delta.x,delta.y);
             s.read(scene);
         }
     }
@@ -341,7 +273,7 @@ void Engine::tick(float dt) {
         scene.flash=std::max(0.f,scene.flash-dt);
         ++scene.ballRevision;
     }
-    s.moving=length(old-scene.pet)>.01f || scene.dragging || a[13]!=0 || a[16]>0 || scene.flash>0;
+    s.moving=length(old-scene.pet)>.01f || scene.dragging || s.ball.moving || !s.rig->ripples.empty() || scene.flash>0;
     scene.sleepFrame=scene.clip==6 && !s.moving && s.sleepTicks>=10 ? s.sleepTicks%72 : -1;
     s.play(settings,sound);
 }
@@ -362,17 +294,17 @@ void Engine::sample(Bitmap& b,int clip,int direction,int frame,bool bones,int si
     b.width=b.height=side;
     b.x=-side/2; b.y=-side*3/4;
     b.pixels.assign(size_t(side)*side*4,0);
-    auto& rig=*state->rig;
-    rig.canvas->begin(b);
-    rig.canvas->preview(state->coat,clip,direction,frame,bones,side);
-    rig.canvas->end();
+    auto& canvas=state->canvas;
+    canvas.begin(b);
+    canvas.preview(state->coat,clip,direction,frame,bones,side);
+    canvas.end();
     ++b.revision;
 }
 void Engine::paint(Bitmap& bitmap,bool yarn) const {
     if(!state->rig) return;
-    auto& rig=*state->rig;
-    rig.canvas->begin(bitmap);
-    rig.call(yarn?DrawToy:DrawPet,-bitmap.x,-bitmap.y,scene.flash);
-    rig.canvas->end();
+    auto& canvas=state->canvas;
+    canvas.begin(bitmap);
+    canvas.draw(*state->rig,yarn,-bitmap.x,-bitmap.y,scene.flash);
+    canvas.end();
 }
 } // namespace cat

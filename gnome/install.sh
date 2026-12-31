@@ -21,7 +21,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/new/app"
 cp gnome/metadata.json gnome/extension.js "$tmp/new/"
 sh packaging/stage-linux.sh "$tmp/new/app"
-cp LICENSE dist/README.md dist/EUI-NEO-LICENSE.txt dist/QuickJS-LICENSE.txt dist/PlutoVG-LICENSE.txt "$tmp/new/app/"
+cp LICENSE dist/README.md dist/EUI-NEO-LICENSE.txt dist/PlutoVG-LICENSE.txt "$tmp/new/app/"
 if [ -d "$dest" ]; then mv "$dest" "$tmp/previous"; fi
 if ! mv "$tmp/new" "$dest"; then
     if [ -d "$tmp/previous" ]; then mv "$tmp/previous" "$dest"; fi

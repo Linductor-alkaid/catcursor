@@ -19,6 +19,7 @@ parser.add_argument('--large-gallery', action='store_true', help='also sample ea
 parser.add_argument('--pursuit', action='store_true', help='also compare variable-step pursuit and abrupt reversals')
 parser.add_argument('--gait', action='store_true', help='also compare live coat and scale changes during gait transitions')
 parser.add_argument('--effects', action='store_true', help='compare flash, speech and interleaved previews')
+parser.add_argument('--controller', action='store_true', help='compare shake recognition, queues, wake and drag demos')
 parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
 args = parser.parse_args()
 if args.rounds < 3:
@@ -49,6 +50,8 @@ if args.gait:
     options.append('--gait')
 if args.effects:
     options.append('--effects')
+if args.controller:
+    options.append('--controller')
 with subprocess.Popen([driver, 'write', *options], env=envs[0], stdout=subprocess.PIPE) as source:
     try:
         subprocess.run([driver, 'check', *options], env=envs[1], stdin=source.stdout, check=True)

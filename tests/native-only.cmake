@@ -1,3 +1,10 @@
+# Shell integration and test probes live outside the shared native engine.
+file(GLOB_RECURSE scripts_in_engine "${CMAKE_CURRENT_LIST_DIR}/../src/native/*.js"
+                                   "${CMAKE_CURRENT_LIST_DIR}/../src/native/*.mjs")
+if(scripts_in_engine)
+    message(FATAL_ERROR "Unexpected scripts in the animation engine: ${scripts_in_engine}")
+endif()
+
 # Check both hosts, including Studio even when there is no display available.
 # Also cover the private shared engine; Windows links it into both executables.
 set(binaries "${desktop}" "${studio}")
@@ -20,3 +27,11 @@ else()
         endif()
     endforeach()
 endif()
+
+# A statically linked interpreter will not appear in the dynamic imports.
+foreach(binary IN LISTS binaries)
+    file(STRINGS "${binary}" scripts REGEX "[Qq]uick[Jj][Ss]|JS_NewRuntime|JS_Eval|function createRig[(]" LIMIT_COUNT 1)
+    if(scripts)
+        message(FATAL_ERROR "Unexpected script runtime in ${binary}: ${scripts}")
+    endif()
+endforeach()

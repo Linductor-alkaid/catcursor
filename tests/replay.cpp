@@ -11,7 +11,7 @@ using Clock=std::chrono::steady_clock;
 
 struct Replay {
     bool compare=false, bench=false, allClips=false, largeGallery=false;
-    bool pursuit=false, gait=false, effects=false;
+    bool pursuit=false, gait=false, effects=false, controller=false;
     int frames=0, coat=0;
     struct Timing {
         int count=0;
@@ -196,6 +196,42 @@ struct Replay {
                 tick(i,false,1.f/60);
             }
         }
+        if(!bench && controller) {
+            // Trigger both shakes from real reversals, not action shortcuts.
+            // Let them run through cooldown, then sleep and wake in two stages.
+            e.settings.scale=100;
+            e.reset({420,320}); e.recall({900,550},false);
+            for(int i=0;i<256;++i) {
+                if(i<24) e.move({420+12.f*(i%8<4?i%8:8-i%8),320});
+                if(i>=76 && i<83) e.move({i%2?560.f:420.f,320});
+                if(i==242) e.move({427,320});
+                if(i==248) e.move({90,70});
+                tick(i,false,.049f);
+                if((i==20 && s.clip!=12) || (i==82 && s.clip!=11) || (i==241 && s.clip!=6))
+                    throw std::runtime_error("missed shake or sleep transition");
+            }
+            // Exercise deferred strikes during a dash, queue overflow, wheel
+            // reversals, a long press and a complete yarn demo with substeps.
+            e.reset({36,44}); e.recall({904,540},false);
+            for(int i=0;i<256;++i) {
+                if(i==0) e.action(0);
+                if(i>=32 && i<40) e.button({1150,710},i%3,true,i==35);
+                if(i>=54 && i<67) e.wheel(i<60?720:-120);
+                if(i==74) e.action(5);
+                if(i==85) e.action(5);
+                if(i==90) e.button(s.ball,0,true);
+                if(i==96) e.move({648,380});
+                if(i==101) e.button(s.pointer,0,false);
+                if(i==110) e.action(4);
+                if(i==117) e.settings.scale=80;
+                if(i==195) e.hold(true);
+                if(i==203) e.hold(false);
+                if(i==212) e.action(10);
+                if(i==230) e.busy(true);
+                if(i==242) e.busy(false);
+                tick(i,false,i<32?.1f:i%5==0?.125f:.037f);
+            }
+        }
     }
     void largePreviews() {
         // Start with a fresh rig so landmarks do not depend on the last
@@ -241,6 +277,7 @@ int main(int argc,char** argv) try {
             std::string option=argv[i];
             if(option=="--pursuit") replay.pursuit=true;
             else if(option=="--gait") replay.gait=true;
+            else if(option=="--controller") replay.controller=true;
             else if(option=="--effects") replay.effects=true;
             else if(option=="--all-clips") replay.allClips=true;
             else if(option=="--large-gallery") replay.largeGallery=true;

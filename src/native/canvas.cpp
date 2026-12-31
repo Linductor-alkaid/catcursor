@@ -1,6 +1,6 @@
 #include "canvas.h"
 #include "clips.h"
-#include "motion_bridge.h"
+#include "scene.h"
 #include "yarn.h"
 #include "paint.h"
 #include "engine.h"
@@ -47,88 +47,21 @@ void drawYarn(plutovg_canvas_t* canvas,const Yarn& ball,double flash) {
 } // namespace
 
 struct Canvas::State {
-    Yarn& yarn;
-    JSContext* ctx;
-    JSValue obj=JS_UNDEFINED;
     plutovg_canvas_t* canvas=nullptr;
     Geometry geo;
-    State(JSContext* context,Yarn& ball):yarn(ball),ctx(context) {}
-    ~State() {
-        if(canvas) plutovg_canvas_destroy(canvas);
-        if(JS_IsObject(obj)) JS_SetOpaque(obj,nullptr);
-        JS_FreeValue(ctx,obj);
-    }
-
-    // Scene commands only. Paths, paint state and landmarks stay in C++.
-    enum Op { Animal, View, Impact, Pet, Ball };
-    template<Op op>
-    static JSValue draw(JSContext* ctx,JSValueConst self,int argc,JSValueConst* argv,int id) {
-        auto* state=static_cast<State*>(JS_GetOpaque2(ctx,self,id));
-        if(!state) return JS_EXCEPTION;
-        auto canvas=state->canvas;
-        if(op!=Animal && !canvas) return JS_ThrowTypeError(ctx,"No active drawing surface");
-        auto number=[&](int i) {
-            double n;
-            if(i>=argc || JS_ToFloat64(ctx,&n,argv[i])<0 || !std::isfinite(n))
-                throw std::invalid_argument("Invalid drawing argument");
-            return n;
-        };
-        auto coat=[&](int i) {
-            double n=number(i);
-            if(n<0 || n>=std::size(coats) || n!=std::floor(n)) throw std::invalid_argument("Invalid coat");
-            return int(n);
-        };
-        try {
-            if constexpr(op==Animal) {
-                int index=coat(0);
-                return JS_NewString(ctx,index<2?"cat":coats[index]);
-            } else if constexpr(op==View) {
-                float dpi=float(number(0));
-                plutovg_canvas_scale(canvas,dpi,dpi);
-                plutovg_canvas_translate(canvas,float(number(1)),float(number(2)));
-            } else if constexpr(op==Impact) ripple(canvas,number(0),number(1),number(2),number(3));
-            else if constexpr(op==Ball) drawYarn(canvas,state->yarn,number(0));
-            else if constexpr(op==Pet) {
-                const Geometry::View view{number(1),number(2),number(3),number(4),number(5),number(6),false};
-                state->geo.frame=MotionBridge::livePose(ctx);
-                state->geo.paint(canvas,coat(0),view);
-            }
-            return JS_UNDEFINED;
-        } catch(const std::exception& e) { return JS_ThrowInternalError(ctx,"%s",e.what()); }
-    }
-    void bind() {
-        JSClassID id = 0;
-        JSRuntime* rt = JS_GetRuntime(ctx);
-        JS_NewClassID(rt, &id);
-        JSClassDef def{};
-        def.class_name = "PlutoVG";
-        if (JS_NewClass(rt, id, &def) < 0) throw std::runtime_error("Cannot register PlutoVG");
-        obj = JS_NewObjectClass(ctx, id);
-        if (JS_IsException(obj) || JS_SetOpaque(obj, this) < 0)
-            throw std::runtime_error("Cannot create PlutoVG");
-        auto function = [&](const char* name, int length, JSCFunctionMagic* fn) {
-            return JS_NewCFunctionMagic(ctx, fn, name, length, JS_CFUNC_generic_magic, id);
-        };
-        auto method = [&](const char* name, int length, JSCFunctionMagic* fn) {
-            if (JS_SetPropertyStr(ctx, obj, name, function(name, length, fn)) < 0)
-                throw std::runtime_error("Cannot bind PlutoVG method");
-        };
-        method("animal",1,draw<Animal>);
-        method("view",3,draw<View>);
-        method("impact",4,draw<Impact>);
-        method("pet",7,draw<Pet>);
-        method("yarn",1,draw<Ball>);
-    }
 };
-
-Canvas::Canvas(JSContext* ctx,Yarn& yarn) : state(std::make_unique<State>(ctx,yarn)) {
-    state->bind();
-}
-
-Canvas::~Canvas() = default;
-
-JSValue Canvas::object() const {
-    return state->obj;
+Canvas::Canvas():state(std::make_unique<State>()) {}
+Canvas::~Canvas() { end(); }
+void Canvas::draw(const Rig& rig,bool yarn,double x,double y,double flash) {
+    auto canvas=state->canvas;
+    const auto& pet=rig.animal().output().pet;
+    double cx=yarn?rig.ball.centerX():pet.x,cy=yarn?rig.ball.centerY():pet.y;
+    plutovg_canvas_scale(canvas,float(rig.dpi),float(rig.dpi));
+    plutovg_canvas_translate(canvas,float(x/rig.dpi-cx),float(y/rig.dpi-cy));
+    if(yarn) { drawYarn(canvas,rig.ball,flash); return; }
+    for(const auto& r:rig.ripples) ripple(canvas,r.x,r.y,r.scale,r.age);
+    state->geo.frame=rig.animal().pose();
+    state->geo.paint(canvas,rig.coat,{pet.x,pet.y,pet.scale,rig.dpi,rig.width,rig.height,false});
 }
 
 void Canvas::begin(Bitmap& bitmap) {

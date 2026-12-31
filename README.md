@@ -229,11 +229,11 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。QuickJS-NG 和 PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_QUICKJS` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
 
-[motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。[pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[markings.cpp](src/native/markings.cpp) 生成犬类耳朵、口鼻、爪和尾部等色块的轮廓。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 计算仓鼠和兔子的耳朵、脸颊和斑块，处理遮挡和分层绘制。
+[motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。指针追随、转向、冲刺与后退避让也在这里按最长 6 ms 的子步计算。[pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[dog.cpp](src/native/dog.cpp) 计算三种犬的体型、垂耳、下颌与舌头。轮廓采样与 [markings.cpp](src/native/markings.cpp) 的分层绘制共用同一组耳朵和口鼻剖面，后者还处理犬类色块、眉斑和遮挡。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 计算仓鼠和兔子的耳朵、脸颊和斑块，处理遮挡和分层绘制。
 
 [yarn_physics.cpp](src/native/yarn_physics.cpp) 计算毛线球的碰撞、抓取跟随、滚动、反弹和 15 个绳点的位置。每个场景独立保存球和绳子的状态，[yarn.cpp](src/native/yarn.cpp) 绘制时直接读取这份状态。
 
-引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留动作定义、控制器、步态与落脚调整、物种姿态调整、犬类造型、绘制顺序和特效，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示和音效事件。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
+引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留动作定义、控制器状态切换、步态与落脚调整、部分物种姿态调整、图层调度和特效，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示和音效事件。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
 
 Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
@@ -267,7 +267,7 @@ CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
-- CTest 的 `motion` 直接检查 C++ 的冲击关键帧、部件延时、跨角度混合、镜像和过渡中断，以及毛线球的平移、击打与抓取、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建脚本场景。
+- CTest 的 `motion` 直接检查 C++ 的冲击关键帧、部件延时、跨角度混合、镜像和过渡中断、指针追随和转向、毛线球的平移、击打与抓取、犬类垂耳与口鼻、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建脚本场景。
 - CTest 的 `native_only` 检查桌面程序和 Studio：Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
 - `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，并确认跟随模式未启动 Studio 或加载 WebKit。
 - `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、是否引入浏览器依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
@@ -284,11 +284,11 @@ git worktree add --detach .cache/animation/reference f1c873c
 (cd .cache/animation/reference && ./build.sh)
 ./build.sh
 cmake --build .cache/native-linux --target cat_replay
-python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery
+python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery --pursuit
 ```
 
 - 同一回放程序分别加载两版库，向 7 个角色输入固定时间步、指针轨迹、拖拽、点击和 11 种互动，覆盖 100%、150%、200% 屏幕缩放。每个角色另有 320 帧连续操作，覆盖拍爪连击、滚轮、加载、拖放、休息与唤醒。逐帧比较位置、动作状态、毛线轨迹、图层边界和完整 BGRA 字节，任一差异即失败。
-- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧，不计入性能测试。
+- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。两个选项均不改变性能测试的工作量。
 - 对照通过后，固定在同一逻辑 CPU 上，两版进程在每批开始前同步，依次运行同一小段操作（4 帧移动、6 帧互动或 320 帧仅更新），按角色和轮次交换先后顺序，通信不计时。每轮普通 742 帧、高精度 140 帧，整帧耗时包含输入处理、动画更新及宠物与毛线球绘制。不计初始化、预热、像素对照、图鉴和系统合成。另将连续操作重复 3 次（每轮 6,720 帧），只计输入与 `Engine::tick`，不调用绘制，不计入整帧合计。
 - 默认 5 轮，普通、高精度、整帧合计和仅更新四项都须每帧平均耗时的轮间中位数下降且过半轮次更快，否则返回非零。可用 `--cpu` 指定核心、`--rounds` 增加轮次。分阶段迁移时，先备份上阶段通过验收的库并将其作为第一个参数，再单独与迁移前基线比较。
 

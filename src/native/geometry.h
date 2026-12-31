@@ -1,5 +1,5 @@
 #pragma once
-#include "pose.h"
+#include "dog.h"
 #include "small_pet.h"
 #include <vector>
 #include <array>
@@ -16,15 +16,16 @@ struct GridBox { int x0,y0,x1,y1; };
 struct Geometry {
     static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
     static constexpr int maxSamples=150;
-    static constexpr std::size_t poseSize=160, faceSize=30;
+    static constexpr std::size_t poseSize=128, faceSize=30;
     Geometry();
-    void solve(double* data);
-    void samples(const double* data,std::size_t count,bool hi);
+    void solve(double* data,bool debug);
+    void samples(bool hi);
     void project(double scale);
     Pose pose{};
     Anatomy anatomy{};
     Skeleton skeleton{};
     SmallPet pet{};
+    Dog dog{};
     void paintSmallPet(plutovg_canvas* canvas,int fur,int light,int pink) const;
     using Values=std::array<double,maxSamples>;
     Values kA,PA,Uq,pq,Pq,wq,Bq,xy,xq,lV,RV,eV,MV,M,depthVar,hA,d,DA,n,Y,s;
@@ -52,8 +53,7 @@ struct Geometry {
     void Xq(float* dest,int passes,GridBox box);
     GridBox Zq(int part) const;
     Paths zq(const float* src,double level,int passes,GridBox box);
-    static constexpr int markingStride=11;
-    void marking(plutovg_canvas* canvas,const double* data,int count) const;
+    void paintDog(plutovg_canvas* canvas,DogColors colors) const;
     void face(plutovg_canvas* canvas,const double* data,double scale) const;
     void stripes(plutovg_canvas* canvas,bool hi,double spinner) const;
     void rim(plutovg_canvas* canvas,double scale);

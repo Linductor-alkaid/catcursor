@@ -18,6 +18,83 @@ Fade decay(double duration,double elapsed) {
 }
 } // namespace
 
+void Pursuit::advance(State& p,double dt,const Target& t) {
+    if(!(dt>0 && dt<=.05)) throw std::invalid_argument("Invalid pursuit interval");
+    const int steps=int(std::ceil(dt/.006));
+    const double h=dt/steps;
+    const double speed=std::hypot(t.vx,t.vz*t.depthScale),fast=smooth(speed,150,420);
+    const double lead=Range{.045,.115}.at(fast)*(1-t.hold);
+    double leadX=t.vx*lead,leadZ=t.vz*lead;
+    const double ahead=std::hypot(leadX,leadZ),cap=1.6*t.reach;
+    if(ahead>cap) { leadX*=cap/ahead; leadZ*=cap/ahead; }
+    p.vx=p.vz=0;
+    for(int i=1;i<=steps;++i) {
+        const double fraction=double(i)/steps;
+        const double x=t.fromX+(t.toX-t.fromX)*fraction,z=t.fromZ+(t.toZ-t.fromZ)*fraction;
+        double dx=x-p.x,dz=z-p.z,distance=std::hypot(dx,dz);
+        if(!distance) distance=1e-6;
+        if(!chasing && retreat>7 && speed>110 && !t.hold && !t.turnRate) chasing=true;
+        if(chasing && (speed<70 || t.hold || dx*t.vx+dz*t.vz>.3*t.reach*std::hypot(t.vx,t.vz))) chasing=false;
+        if(t.turnRate) p.goal=wrap(p.goal+std::clamp(wrap(t.turnTo-p.goal),-t.turnRate*h,t.turnRate*h));
+        else if(chasing) p.goal=std::atan2(t.vx,t.vz);
+        else if(t.hold<.3 && std::hypot(dx+leadX,dz+leadZ)>Range{.45,.2}.at(fast)*t.reach)
+            p.goal=std::atan2(dx+leadX,dz+leadZ);
+
+        // Keep turning in the chosen direction across the -pi/pi seam.
+        double angle=wrap(p.goal-p.yaw);
+        if(std::abs(angle)>2.6 && !turnSide) turnSide=std::sin(p.yaw)>0?-1:1;
+        int sign=angle>0?1:-1;
+        if(std::abs(angle)>2.4 && turnSide && sign!=turnSide) angle+=2*pi*turnSide;
+        else turnSide=std::abs(angle)>.6?sign:0;
+        p.turn=std::clamp(p.turn+(21*21*angle-2*21*p.turn)*h,-17.,17.);
+        p.yaw=wrap(p.yaw+p.turn*h);
+        const double oldX=p.x,oldZ=p.z,s=std::sin(p.yaw),c=std::cos(p.yaw);
+        if(t.turnRate) {
+            double ux=x-t.reach*s-p.x,uz=z-t.reach*c-p.z,d=std::hypot(ux,uz);
+            double weight=std::min(1.,700*h/(d?d:1));
+            p.x+=ux*weight; p.z+=uz*weight;
+        } else if(distance>t.reach) {
+            double extra=distance-t.reach,remaining;
+            if(p.dashMax) {
+                p.dashMax=std::max(p.dashMax,extra/.35);
+                p.dashSpeed=std::min({p.dashSpeed+(p.dashMax/.07)*h,p.dashMax,extra/.055+40});
+                remaining=std::max(0.,extra-p.dashSpeed*h);
+                if(remaining<5) p.dashMax=0;
+            } else remaining=std::min(extra*std::exp(-h/.026),34.);
+            p.x+=(dx/distance)*(extra-remaining);
+            p.z+=(dz/distance)*(extra-remaining);
+        } else p.dashMax=0;
+
+        if(!t.turnRate && !p.dashMax) {
+            dx=x-p.x; dz=z-p.z; distance=std::hypot(dx,dz);
+            if(!distance) distance=1e-6;
+            const double facing=distance<.45*t.reach?1:smooth((dx*s+dz*c)/distance,-.1,.7);
+            const double ux=dx-t.reach*s,uz=dz-t.reach*c;
+            const double d=std::hypot(ux,uz),projected=std::hypot(ux,uz*t.depthScale);
+            const double back=200*(d/(projected?projected:1))*facing*(1-.92*smooth(speed,260,700))*
+                              (distance<t.reach+.5?1:.4)*(chasing?.15:1);
+            const double weight=smooth(retreat,4,13)*(1-smooth(speed,95,125)),forward=t.vx*s+t.vz*c;
+            const double step=(1-.85*weight*smooth(-forward,4,25))*std::min(d*(1-std::exp(-h/.06)),back*h);
+            if(d>1e-6) { p.x+=(ux/d)*step; p.z+=(uz/d)*step; }
+            if(forward<-4) {
+                retreat=std::min(60.,retreat-forward*h*std::hypot(s,c*t.depthScale));
+                double side=t.vx*c-t.vz*s;
+                if(std::abs(side)>.3*speed) {
+                    if(retreat<10) avoid=side>0?-1:1;
+                } else if(!avoid) avoid=s>0?1:-1;
+                double offset=std::min(5.5*weight*-forward,430.)*h;
+                p.x+=c*offset*avoid; p.z-=s*offset*avoid;
+            } else {
+                retreat=std::max(0.,retreat-40*h-std::max(0.,forward)*h);
+                if(!retreat) avoid=0;
+            }
+        }
+        // Retain the substep average rather than differencing the endpoints:
+        // the gait selector is sensitive to rounding near a threshold.
+        p.vx+=(p.x-oldX)/h/steps; p.vz+=(p.z-oldZ)/h/steps;
+    }
+}
+
 void Curve::prepare() {
     if(keys.size()<2) throw std::invalid_argument("Missing keyframes");
     for(size_t i=1;i<keys.size();++i)

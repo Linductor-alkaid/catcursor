@@ -24,7 +24,7 @@ struct Anatomy {
     double head, headPull, upper, fore, thigh, shin, tailLength;
     Range tailRadius, pelvis, mid, chest, neck, front, backUpper, backLower;
     double paw, earMelt;
-    bool customEars, looseEars;
+    bool looseEars;
 };
 struct Rotation {
     double cy,sy,cp,sp,cr,sr;

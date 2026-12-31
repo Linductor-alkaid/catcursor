@@ -8,7 +8,6 @@
 namespace cat {
 using namespace rigMath;
 namespace {
-// The remaining species callbacks supply variable-length groups of local shapes.
 struct Input {
     const double* data;
     size_t remaining;
@@ -19,9 +18,9 @@ struct Input {
     }
     Vec3 vec() { return {read(),read(),read()}; }
     Range range() { return {read(),read()}; }
-    int count() {
+    int kind(int last) {
         double n=read();
-        if(n<0 || n>Geometry::maxSamples || n!=std::floor(n)) throw std::runtime_error("Invalid shape count");
+        if(n<0 || n>last || n!=std::floor(n)) throw std::runtime_error("Invalid species");
         return int(n);
     }
 };
@@ -46,7 +45,7 @@ Geometry::Geometry() {
 
 // See solvePose in rig.js for the packed input and output order. The output
 // contains just the landmarks needed for markings, effects and the bone view.
-void Geometry::solve(double* data) {
+void Geometry::solve(double* data,bool debug) {
     Input in{data,poseSize};
     auto& p=pose;
     p.root=in.vec(); p.rotation={in.read(),in.read(),in.read()};
@@ -56,38 +55,42 @@ void Geometry::solve(double* data) {
     for(auto& paw:p.paws) paw={in.vec(),in.read()};
     p.tail={in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read()};
     for(auto& ear:p.ears) ear={in.read(),in.read()};
+    double expression=in.read(),mouth=in.read(),meow=in.read();
     anatomy={in.vec(),in.vec(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),
              in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),
-             in.read(),in.read(),in.read()!=0,in.read()!=0};
-    int species=in.count();
-    if(species>SmallPet::Rabbit) throw std::runtime_error("Invalid small pet");
-    pet.prepare(SmallPet::Kind(species),in.read(),p);
+             in.read(),in.read(),in.read()!=0};
+    auto species=SmallPet::Kind(in.kind(SmallPet::Rabbit));
+    auto breed=Dog::Breed(in.kind(Dog::Dachshund));
+    pet.prepare(species,expression,p);
+    dog.prepare(breed,p,anatomy,mouth,meow);
     auto& sk=skeleton;
     sk.solve(p,anatomy);
-    static_assert(poseSize>=7*3+1+9+4*18+(Skeleton::segments+1)*3+6+12);
+    static_assert(poseSize>=28+9+4*12+(Skeleton::segments+1)*3);
     auto put=[&](Vec3 v){ *data++=v.x; *data++=v.y; *data++=v.z; };
-    put(sk.pelvis); put(sk.mid); put(sk.chest); put(sk.spine); put(sk.neck); put(sk.head); put(sk.back);
-    *data++=sk.up;
-    put(sk.headAxes.x); put(sk.headAxes.y); put(sk.headAxes.z);
-    for(auto& leg:sk.legs) {
-        put(leg.hip); put(leg.knee); put(leg.paw); put(leg.foot); put(leg.toe); put(leg.dir);
-    }
-    for(auto v:sk.tail) put(v);
-    auto rot=sk.rotation;
-    put({rot.cy,rot.sy,rot.cp}); put({rot.sp,rot.cr,rot.sr});
+    put(sk.pelvis); put(sk.chest); put(sk.head); put(sk.rotation.apply({0,0,1})); *data++=sk.headAxes.z.x;
+    put(sk.legs[0].foot); put(sk.legs[1].foot);
     if(pet.kind!=SmallPet::Other) {
         for(int ear=0;ear<2;++ear) {
             put(sk.headAxes.transform(pet.tips[ear],sk.head));
             put(sk.headAxes.transform(pet.coarse[ear][pet.count(false)-1].center,sk.head));
         }
-    } else if(!anatomy.customEars) for(int ear=0;ear<2;++ear) for(double height:{0.,25.}) {
+    } else if(dog.breed!=Dog::Other) {
+        for(const auto& ear:dog.ears) {
+            put(sk.headAxes.transform(ear.sections[0].center,sk.head));
+            put(sk.headAxes.transform(ear.sections[dog.count-1].center,sk.head));
+        }
+    } else for(int ear=0;ear<2;++ear) for(double height:{0.,25.}) {
         auto section=catEar(ear?-1:1,p.ears[ear],height);
         put(sk.headAxes.transform(section.center,sk.head));
     }
+    if(debug) {
+        put(sk.spine); put(sk.neck);
+        for(auto& leg:sk.legs) { put(leg.hip); put(leg.knee); put(leg.paw); put(leg.toe); }
+        for(auto v:sk.tail) put(v);
+    }
 }
 
-void Geometry::samples(const double* data,size_t count,bool hi) {
-    Input in{data,count};
+void Geometry::samples(bool hi) {
     Z=0;
     IA.clear();
     const auto& sk=skeleton;
@@ -188,30 +191,27 @@ void Geometry::samples(const double* data,size_t count,bool hi) {
         sphere(zA,add(leg.foot,leg.dir,7),3.9,true);
         group(zA,Z-2,0);
     }
-    for(int groups=in.count();groups>0;--groups) {
-        start=Z;
-        for(int i=in.count();i>0;--i) {
-            auto center=in.vec(); auto radius=in.vec();
-            emit(nA,headPoint(center),ellipsoid(axes,radius));
-        }
-        group(nA,start,0);
-    }
-    for(int groups=in.count();groups>0;--groups) {
-        start=Z;
-        for(int i=in.count();i>0;--i) {
-            auto center=in.vec(); double radius=in.read(); bool grounded=in.read()==0;
-            sphere(zA,center,radius,grounded);
-        }
-        group(zA,start,0);
+    if(dog.breed!=Dog::Other) {
+        auto muzzle=[&](const EarSection* parts,int count) {
+            int first=Z;
+            for(int i=0;i<count;++i) emit(nA,headPoint(parts[i].center),ellipsoid(axes,parts[i].radii));
+            group(nA,first,0);
+        };
+        muzzle(dog.upper,3);
+        const EarSection bridge[]={dog.upper[2],dog.nose};
+        muzzle(bridge,2);
+        if(dog.open) { muzzle(dog.jaw,2); muzzle(dog.lip,4); }
+        if(dog.pant) muzzle(dog.tongue+1,2);
+        dog.sampleEars(hi);
     }
     for(int ear=0;ear<2;++ear) {
         start=Z;
         int part=ear?WA:vA;
-        int sections=pet.kind!=SmallPet::Other?pet.count(hi):body.customEars?in.count():(hi?12:6);
+        int sections=pet.kind!=SmallPet::Other?pet.count(hi):dog.breed!=Dog::Other?dog.count:(hi?12:6);
         for(int i=0;i<sections;++i) {
             double u=double(i)/(sections-1);
             EarSection section=pet.kind!=SmallPet::Other ? pet.sections(ear,hi)[i]
-                : body.customEars ? EarSection{in.vec(),in.vec(),in.read(),in.read()}
+                : dog.breed!=Dog::Other ? dog.ears[ear].sections[i]
                 : catEar(ear?-1:1,pose.ears[ear],25*(.4*u+.6*u*u));
             Rotation tilt({0,section.pitch,0});
             Rotation roll({0,0,section.roll});
@@ -220,14 +220,13 @@ void Geometry::samples(const double* data,size_t count,bool hi) {
             emit(part,headPoint(section.center),ellipsoid(local,section.radii));
         }
         group(part,start,3);
-        if(!(body.customEars && body.looseEars)) {
+        if(!body.looseEars) {
             // The last ear section blends into a slightly inset skull.
             auto v=body.skull;
             emit(nA,sk.head,ellipsoid(axes,{v.x*.995,v.y*.995,v.z*.995}));
             group(part,Z-2,0);
         }
     }
-    if(in.remaining) throw std::runtime_error("Trailing shape data");
 }
 
 void Geometry::project(double scale) {

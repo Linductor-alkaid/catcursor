@@ -159,18 +159,12 @@ struct Canvas::State {
         auto index=[&](int i) { return static_cast<int>(number(i)); };
         try {
             switch(magic&15) {
-            case 0: {
-                if(argc!=3) throw std::runtime_error("Missing shape data");
-                double count=number(1);
-                if(count<0 || count>2048 || count!=std::floor(count)) throw std::runtime_error("Invalid shape size");
-                g.samples(buffer<double>(ctx,argv[0],size_t(count)),size_t(count),number(2)!=0);
-                break;
-            }
+            case 0: g.samples(number(0)!=0); break;
             case 1:
-                if(argc!=1) throw std::runtime_error("Missing pose");
-                g.solve(buffer<double>(ctx,argv[0],Geometry::poseSize));
+                if(argc!=2) throw std::runtime_error("Missing pose");
+                g.solve(buffer<double>(ctx,argv[0],Geometry::poseSize),number(1)!=0);
                 break;
-            case 2: return JS_NewFloat64(ctx,g.hq(number(0),number(1),index(2)));
+            case 2: g.paintDog(canvas,{index(0),index(1),index(2),index(3),index(4),index(5),index(6)}); break;
             case 3: g.shadow(canvas,number(0),number(1),number(2),number(3),index(4)!=0); break;
             case 4:
                 g.tipLX=number(1); g.tipLY=number(2); g.tipRX=number(3); g.tipRY=number(4);
@@ -184,14 +178,7 @@ struct Canvas::State {
                 plutovg_canvas_set_color(canvas,&state->colors.back().fill);
                 g.stripes(canvas,number(0)!=0,number(1));
                 break;
-            case 11: g.paintSmallPet(canvas,index(0),index(1),index(2)); break;
-            case 10: {
-                if(argc!=2) throw std::runtime_error("Missing marking data");
-                double count=number(1);
-                if(count<1 || count>32 || count!=std::floor(count)) throw std::runtime_error("Invalid marking size");
-                g.marking(canvas,buffer<double>(ctx,argv[0],size_t(count)*Geometry::markingStride),int(count));
-                break;
-            }
+            case 10: g.paintSmallPet(canvas,index(0),index(1),index(2)); break;
             case 9:
                 if(argc!=2) throw std::runtime_error("Missing facial pose");
                 g.face(canvas,buffer<double>(ctx,argv[0],Geometry::faceSize),number(1));
@@ -220,7 +207,7 @@ struct Canvas::State {
         } catch(const std::exception& error) { return JS_ThrowInternalError(ctx,"%s",error.what()); }
     }
     void bindKernels(JSClassID id) {
-        const char* funcs[]={"samples","solve","depth","shadow","field","rim","contour","stripes","yarn","face","marking","smallPet"};
+        const char* funcs[]={"samples","solve","dog","shadow","field","rim","contour","stripes","yarn","face","smallPet"};
         for(int i=0;i<int(std::size(funcs));++i)
             JS_SetPropertyStr(ctx,obj,funcs[i],JS_NewCFunctionMagic(ctx,kernel,funcs[i],0,
                               JS_CFUNC_generic_magic,(id<<4)|i));

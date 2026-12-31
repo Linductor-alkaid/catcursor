@@ -49,14 +49,14 @@ double numeric(JSContext* ctx,JSValueConst value) {
         throw std::invalid_argument("Invalid animation channel");
     return n;
 }
-enum Op { Rest, Clone, Idle, Mirror, Compile, Sample, Reset, Start, TakeYaw, Update, Stretch, Strike, SetIdle,
+enum Op { Rest, Clone, Idle, Mirror, Compile, Sample, Reset, Start, TakeYaw, Pursue, Update, Stretch, Strike, SetIdle,
                 BallReset, BallLayout, BallX, BallY, BallSize, BallNear, BallHit, BallDrop,
                 BallRelease, BallMove, BallStep, BallPublish };
 struct Method { const char* name; Op op; int arity; };
 constexpr Method methods[]={
     {"rest",Rest,0}, {"clone",Clone,1}, {"setIdle",SetIdle,1}, {"idle",Idle,1}, {"mirror",Mirror,1},
     {"compile",Compile,2}, {"sample",Sample,2}, {"reset",Reset,1}, {"start",Start,1},
-    {"takeYaw",TakeYaw,0}, {"update",Update,12}, {"stretch",Stretch,3}, {"strike",Strike,6},
+    {"takeYaw",TakeYaw,0}, {"pursue",Pursue,20}, {"update",Update,12}, {"stretch",Stretch,3}, {"strike",Strike,6},
     {"ballReset",BallReset,0}, {"ballLayout",BallLayout,4}, {"ballX",BallX,0}, {"ballY",BallY,0},
     {"ballSize",BallSize,0}, {"ballNear",BallNear,3}, {"ballHit",BallHit,5}, {"ballDrop",BallDrop,0},
     {"ballRelease",BallRelease,1}, {"ballMove",BallMove,3}, {"ballStep",BallStep,13}, {"ballPublish",BallPublish,6}
@@ -69,6 +69,7 @@ struct MotionBridge::State {
     JSAtom names[groupCount]{},fields[Count]{};
     Frame rest{},idlePose{};
     Mixer mixer;
+    Pursuit pursuit;
     std::vector<Curve> clips;
     JSValue obj=JS_UNDEFINED;
     State(JSContext* context,Yarn& ball):yarn(ball),ctx(context) {}
@@ -197,6 +198,17 @@ struct MotionBridge::State {
                 if(argc==4) blend(frame,sample(2),num(3));
                 return self.write(frame);
             }
+            case Pursue: {
+                size_t bytes=0;
+                auto out=JS_GetArrayBuffer(ctx,&bytes,args[0]);
+                if(!out || bytes<9*sizeof(double)) throw std::invalid_argument("Invalid pursuit buffer");
+                Pursuit::State p{num(2),num(3),num(4),num(5),num(6),num(7),num(8)};
+                self.pursuit.advance(p,num(1),{num(9),num(10),num(11),num(12),num(13),num(14),
+                                             num(15),num(16),num(17),num(18),num(19)});
+                const double result[]={p.x,p.z,p.yaw,p.goal,p.turn,p.dashSpeed,p.dashMax,p.vx,p.vz};
+                std::memcpy(out,result,sizeof result);
+                return JS_UNDEFINED;
+            }
             case Start: mixer.start(num(0)); return JS_UNDEFINED;
             case TakeYaw: return JS_NewFloat64(ctx,mixer.takeYaw());
             }
@@ -205,7 +217,7 @@ struct MotionBridge::State {
             switch(op) {
             case Clone: return self.write(p);
             case Mirror: mirror(p); return self.write(p);
-            case Reset: mixer={}; mixer.previous=mixer.current=p; return JS_UNDEFINED;
+            case Reset: self.pursuit={}; mixer={}; mixer.previous=mixer.current=p; return JS_UNDEFINED;
             case Update:
                 mixer.update(p,num(1),{num(2),num(3),num(4),num(5),num(6),num(7),num(8),num(9),num(10)!=0,num(11)!=0});
                 break;

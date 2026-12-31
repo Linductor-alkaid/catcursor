@@ -35,6 +35,21 @@ void idle(Frame& pose,double phase);
 void stretch(Frame& pose,const Frame& reach,double weight);
 void strike(Frame& pose,const Frame& paw,const Frame& rest,int mask,double weight,double moving);
 
+// The controller supplies a linear pointer segment and may interrupt a dash
+// or request an explicit heading. Hysteresis belongs to the current pursuit.
+struct Pursuit {
+    struct Target {
+        double fromX,fromZ,toX,toZ,vx,vz,depthScale,reach,hold,turnTo,turnRate;
+    };
+    struct State {
+        double x,z,yaw,goal,turn,dashSpeed,dashMax,vx=0,vz=0;
+    };
+    double retreat=0;
+    int avoid=0,turnSide=0;
+    bool chasing=false;
+    void advance(State& state,double dt,const Target& target);
+};
+
 struct Follow {
     double vx,vz,turn,yaw,dx,dz,reach,weight;
     bool reduced,hitting;

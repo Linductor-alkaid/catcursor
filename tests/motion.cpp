@@ -1,5 +1,6 @@
 // Small deterministic checks for the native motion math, without a JS scene.
 #include "motion.h"
+#include "dog.h"
 #include "small_pet.h"
 #include "yarn.h"
 #include <cmath>
@@ -114,10 +115,66 @@ static void smallPets() {
     CHECK(pet.tips[0].x==-pet.tips[1].x && pet.tips[0].x==pet.coarse[0][0].center.x);
 }
 
+static void dogs() {
+    using cat::Dog;
+    cat::Anatomy body{};
+    body.head=.88; body.headPull=.85; body.skull={25.2,21.3,21};
+    cat::Pose pose{};
+    pose.squash=1; pose.pelvis.y=pose.chest.y=22; pose.head.y=34;
+    pose.tail.lift=.8;
+    Dog dog{};
+    dog.prepare(Dog::Brown,pose,body,.02,0);
+    CHECK(pose.tail.curlUp==.45 && !dog.open && !dog.pant);
+    CHECK(dog.count==8 && dog.ears[0].sections[7].center.x==18.6);
+    const auto tip=dog.ears[0].sections[0].center;
+    CHECK(tip.x==-dog.ears[1].sections[0].center.x);
+    dog.sampleEars(true);
+    CHECK(dog.count==17 && dog.ears[0].sections[16].center.x==18.6);
+    CHECK(dog.ears[0].sections[0].center.x==tip.x && dog.ears[0].sections[0].center.y==tip.y);
+    body.head=.95; body.skull={27,20.8,19.6};
+    dog.prepare(Dog::Pug,pose,body,.6,0);
+    CHECK(pose.pelvis.y==19 && dog.count==8 && dog.open && dog.pant);
+    CHECK(dog.tongue[2].center.y<dog.jaw[1].center.y);
+    body.head=.8; body.skull={22.2,19.4,21.6};
+    pose.pelvis.y=22;
+    dog.prepare(Dog::Dachshund,pose,body,.6,.1);
+    CHECK(pose.pelvis.y==12 && pose.pelvis.z==-8 && pose.head.z==8);
+    CHECK(dog.open && !dog.pant && dog.nose.center.z==42.4);
+    dog.prepare(Dog::Other,pose,body,0,0);
+    CHECK(!dog.count && !dog.open && !dog.pant);
+}
+
+static void pursuit() {
+    Pursuit controller{};
+    Pursuit::State p{};
+    Pursuit::Target target{0,40,0,40,0,0,.55,40,0,0,0};
+    controller.advance(p,1./60,target);
+    CHECK(p.x==0 && p.z==0 && p.vx==0 && p.vz==0 && p.yaw==0);
+    // Dash towards a distant stationary target, then settle exactly one reach away.
+    target.fromZ=target.toZ=500;
+    p.dashMax=800;
+    controller.advance(p,.05,target);
+    CHECK(p.z>0 && p.z<460 && p.vz>0 && p.dashSpeed>0);
+    for(int i=0;i<120;++i) controller.advance(p,1./60,target);
+    CHECK(!p.dashMax && std::abs(p.z-460)<1e-9);
+    // At a turn crossing pi the short path must not flip the angular spring.
+    p.yaw=p.goal=3.13;
+    target.turnTo=-3.13; target.turnRate=3;
+    controller.advance(p,1./60,target);
+    CHECK(p.goal<0 && p.turn>0);
+    // Direction hysteresis must not leak between controllers.
+    Pursuit other{};
+    Pursuit::State stationary{};
+    other.advance(stationary,.05,{0,40,0,40,0,-100,1,40,1,0,0});
+    CHECK(other.retreat>0 && !other.chasing && controller.retreat==0);
+}
+
 int main() {
     curves();
     symmetry();
     interruptions();
     yarn();
     smallPets();
+    dogs();
+    pursuit();
 }

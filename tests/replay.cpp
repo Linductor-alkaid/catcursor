@@ -11,6 +11,7 @@ using Clock=std::chrono::steady_clock;
 
 struct Replay {
     bool compare=false, bench=false, allClips=false, largeGallery=false;
+    bool pursuit=false;
     int frames=0, coat=0;
     struct Timing {
         int count=0;
@@ -60,8 +61,8 @@ struct Replay {
         e.settings.coat=coat;
         e.settings.sound=false;
         const auto& s=e.scene;
-        auto tick=[&](int i,bool updateOnly=false) {
-            e.tick(i%3==0 ? 1.f/30 : 1.f/60);
+        auto tick=[&](int i,bool updateOnly=false,float dt=0) {
+            e.tick(dt ? dt : (i%3==0 ? 1.f/30 : 1.f/60));
             if(updateOnly) return;
             const auto& pet=r.pet(e);
             const auto& ball=r.yarn(e);
@@ -139,6 +140,21 @@ struct Replay {
             update.add(start,length);
         }
         if(!bench) gallery(e,192,allClips);
+        if(!bench && pursuit) {
+            // Cross the angle seam, reverse, jump across the screen, then stop
+            // abruptly. Vary dt around the 6 ms substep and 50 ms clamp.
+            constexpr float intervals[]={.004f,.006f,.007f,.013f,.016f,.032f,.05f,.08f};
+            e.reset({640,400}); e.recall({600,420},false);
+            for(int i=0;i<256;++i) {
+                if(i<96) {
+                    int phase=i<48?i:95-i;
+                    e.move({float(640+260*std::sin(phase*.14)),float(400+140*std::cos(phase*.14))});
+                } else if(i<176 && i%16==0) {
+                    e.move({i%32?55.f:1225.f,i%48?65.f:735.f});
+                } else if(i==176) e.move({640,400});
+                tick(i,false,intervals[i%std::size(intervals)]);
+            }
+        }
     }
     void largePreviews() {
         // Start with a fresh rig so landmarks do not depend on the last
@@ -182,7 +198,8 @@ int main(int argc,char** argv) try {
     } else {
         for(int i=2;i<argc;++i) {
             std::string option=argv[i];
-            if(option=="--all-clips") replay.allClips=true;
+            if(option=="--pursuit") replay.pursuit=true;
+            else if(option=="--all-clips") replay.allClips=true;
             else if(option=="--large-gallery") replay.largeGallery=true;
             else throw std::runtime_error("unknown option: "+option);
         }

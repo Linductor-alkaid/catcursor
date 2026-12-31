@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "clips.h"
 #include "motion_bridge.h"
 #include "yarn.h"
 #include "paint.h"
@@ -88,9 +89,9 @@ struct Canvas::State {
             } else if constexpr(op==Impact) ripple(canvas,number(0),number(1),number(2),number(3));
             else if constexpr(op==Ball) drawYarn(canvas,state->yarn,number(0));
             else if constexpr(op==Pet) {
-                const Geometry::View view{number(2),number(3),number(4),number(5),number(6),number(7),number(8)!=0};
-                state->geo.frame=MotionBridge::readPose(ctx,argv[0]);
-                state->geo.paint(canvas,coat(1),view);
+                const Geometry::View view{number(1),number(2),number(3),number(4),number(5),number(6),false};
+                state->geo.frame=MotionBridge::livePose(ctx);
+                state->geo.paint(canvas,coat(0),view);
             }
             return JS_UNDEFINED;
         } catch(const std::exception& e) { return JS_ThrowInternalError(ctx,"%s",e.what()); }
@@ -115,7 +116,7 @@ struct Canvas::State {
         method("animal",1,draw<Animal>);
         method("view",3,draw<View>);
         method("impact",4,draw<Impact>);
-        method("pet",9,draw<Pet>);
+        method("pet",7,draw<Pet>);
         method("yarn",1,draw<Ball>);
     }
 };
@@ -141,6 +142,17 @@ void Canvas::begin(Bitmap& bitmap) {
     if (!surface) throw std::runtime_error("Cannot create drawing surface");
     state->canvas = plutovg_canvas_create(surface);
     plutovg_surface_destroy(surface);
+}
+
+void Canvas::preview(int coat,int clip,int direction,int frame,bool bones,int side) {
+    const auto& info=motion::catalog[clip];
+    const double yaw=direction*3.141592653589793/4;
+    const double phase=double(frame)/(info.loop?info.frames:info.frames-1);
+    auto kind=coat<2?motion::Gait::Cat:motion::Gait::Kind(coat-1);
+    auto& geo=state->geo;
+    geo.frame=motion::sampleClip(kind,motion::Clip(clip),phase,yaw);
+    geo.frame[motion::Yaw]+=yaw;
+    geo.paint(state->canvas,coat,{side/2.,side*.75,side/192.,1,double(side),double(side),bones});
 }
 
 void Canvas::end() {

@@ -229,17 +229,19 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 首次构建通常需要联网以获取第三方源码。CMake 优先复用与锁定提交一致的同级 `../EUI-NEO` 源码，也可以将环境变量 `EUI_NEO_DIR` 指向本地 v0.6.9 源码。QuickJS-NG 和 PlutoVG 使用 [CMakeLists.txt](CMakeLists.txt) 锁定的版本。已备齐三份源码时，可在配置 CMake 时指定本地 `EUI_NEO_DIR`、`FETCHCONTENT_SOURCE_DIR_QUICKJS` 和 `FETCHCONTENT_SOURCE_DIR_PLUTOVG`，并设 `FETCHCONTENT_FULLY_DISCONNECTED=ON`。
 
+[clips.cpp](src/native/clips.cpp) 实现 16 个动作的采样，以及猫、犬、巴哥、腊肠犬、仓鼠和兔子的动作变体。[keyframes.cpp](src/native/keyframes.cpp) 定义关键姿态、命中点和各组通道的延时曲线，所有场景共享同一份只读数据。实时播放与 Studio 图鉴共用采样器。图鉴从 [clips.h](src/native/clips.h) 的动作目录读取帧数、时长和循环方式，独立采样和绘制，不经过 JS 动作回调，也不覆盖实时快照。
+
 [motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。指针追随、转向、冲刺与后退避让也在这里按最长 6 ms 的子步计算。[gait.cpp](src/native/gait.cpp) 生成各物种的走跑姿态，处理步态切换、步幅、腾空、四爪贴地、补步和拍爪或拖拽时的落点修正。每种足迹用 72 个相位样本计算步幅中点和腾空区间，切步时从中选取 24 组足端坐标匹配当前落点，无需重新生成完整姿态。
 
 [pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[dog.cpp](src/native/dog.cpp) 计算三种犬的体型、垂耳、下颌与舌头。轮廓采样与 [markings.cpp](src/native/markings.cpp) 的分层绘制共用同一组耳朵和口鼻剖面，后者还处理犬类色块、眉斑和遮挡。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 在快照上调整仓鼠和兔子的体型、抬爪、眨眼和尾部姿态，计算耳朵、脸颊与鼻子的动作，处理斑块、遮挡和分层绘制。
 
-实时更新把最终姿态留在 C++，走跑和猫的待机在没有叠加动作时不再经 JS 读写 70 个通道。图鉴独立采样，不覆盖实时快照。[layers.cpp](src/native/layers.cpp) 按角色选择体型、配色和绘制顺序，毛色填充与斑纹裁剪共用轮廓。[effects.cpp](src/native/effects.cpp) 和 [bubble.cpp](src/native/bubble.cpp) 直接读取骨骼和姿态，绘制星星、爱心、呼噜、击爪、睡眠标记、叫声气泡和骨骼预览，不再把关节坐标传回 JS。
+实时更新在基础动作上依次叠加拍爪、拉伸和叫声，再处理过渡、落脚和特效。所有动作的 70 个通道都留在 C++，绘制直接读取最终姿态快照。[layers.cpp](src/native/layers.cpp) 按角色选择体型、配色和绘制顺序，毛色填充与斑纹裁剪共用轮廓。[effects.cpp](src/native/effects.cpp) 和 [bubble.cpp](src/native/bubble.cpp) 直接读取骨骼和姿态，绘制星星、爱心、呼噜、击爪、睡眠标记、叫声气泡和骨骼预览，不再把关节坐标传回 JS。
 
 [yarn_physics.cpp](src/native/yarn_physics.cpp) 计算毛线球的碰撞、抓取跟随、滚动、反弹和 15 个绳点的位置。每个场景独立保存球和绳子的状态，[yarn.cpp](src/native/yarn.cpp) 绘制时直接读取这份状态。
 
-引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留其余动作定义和物种变体、控制器状态切换，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示、音效事件和场景调度。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
+引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 负责手势识别、动作队列和控制器状态切换，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 传入动作编号、时间和交互参数。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示、音效事件和场景调度。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
 
-Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
+Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
 共享动画引擎、Windows 宿主和 Studio 在 [src/native/](src/native/)，Linux 宿主在 [src/linux/](src/linux/)，GNOME Shell 扩展在 [gnome/](gnome/)。Linux 桌面程序与 Studio 共用私有库 `libcatcursor_engine.so`，日常跟随不启动 Studio。Linux 宿主接收 X11 事件或通过私有管道接收 GNOME 扩展的事件，随后直接调用 C++ 引擎。
 

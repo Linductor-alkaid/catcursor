@@ -1,5 +1,5 @@
 // Small deterministic checks for the native motion math, without a JS scene.
-#include "gait.h"
+#include "clips.h"
 #include "geometry.h"
 #include "yarn.h"
 #include <cmath>
@@ -7,6 +7,80 @@
 
 using namespace cat::motion;
 #define CHECK(expr) do { if(!(expr)) throw std::runtime_error(#expr); } while(false)
+
+static void clips() {
+    for(int k=Gait::Cat;k<=Gait::Rabbit;++k) {
+        auto kind=Gait::Kind(k);
+        for(int i=0;i<int(Clip::Count);++i) {
+            const auto& def=catalog[i];
+            CHECK(def.frames>1 && def.duration>0);
+            const int steps=def.loop?def.frames:def.frames-1;
+            for(int j=0;j<=steps;++j) {
+                auto p=sampleClip(kind,Clip(i),double(j)/steps);
+                for(double v:p) CHECK(std::isfinite(v));
+            }
+        }
+        auto times=timing(kind);
+        CHECK(times.sitAt>=0 && times.sitAt<=.6 && times.riseAt>0 && times.riseAt<=1);
+        CHECK(times.spin0==.75 && std::abs(times.spin-1.25)<1e-12);
+        double threshold=.8*sampleClip(kind,Clip::Idle,0)[PelvisY];
+        CHECK(sampleClip(kind,Clip::Wake,times.riseAt)[PelvisY]>threshold);
+        CHECK(sampleClip(kind,Clip::Wake,times.riseAt-.01)[PelvisY]<=threshold);
+        CHECK(sampleClip(kind,Clip::LieDown,1)[Sleep]==1);
+        CHECK(sampleClip(kind,Clip::Sleep,.5)[Sleep]==1);
+        CHECK(sampleClip(kind,Clip::Wake,0)[Sleep]==1);
+        CHECK(sampleClip(kind,Clip::Wake,.09)[Sleep]==0);
+        auto spin=sampleClip(kind,Clip::SpinFall,.74);
+        CHECK(spin[Dizzy]==1 && spin[Stars]==1);
+    }
+    auto jump=sampleClip(Gait::Rabbit,Clip::Purr,.235);
+    CHECK(std::abs(jump[RootY]-27)<1e-12 && jump[Shadow]<.6);
+    CHECK(sampleClip(Gait::Hamster,Clip::Purr,.5,1)[Yaw]<0);
+    CHECK(sampleClip(Gait::Pug,Clip::Idle,.5)[CurlUp]==5.5);
+    CHECK(sampleClip(Gait::Dachshund,Clip::Idle,.5)[HeadY]<sampleClip(Gait::Dog,Clip::Idle,.5)[HeadY]);
+    CHECK(retrigger(.1)==.1 && retrigger(.5)==meowUp);
+    // A second call during release must resume at the same envelope height.
+    double restart=retrigger(.84);
+    CHECK(restart>0 && restart<meowUp);
+    CHECK(std::abs(sampleClip(Gait::Cat,Clip::Meow,restart)[Meow]-sampleClip(Gait::Cat,Clip::Meow,.84)[Meow])<.001);
+}
+
+static void overlays() {
+    Gait gait;
+    Gait::Contact contact{};
+    Layers layers{};
+    layers.voicePhase=-1;
+    layers.heading=.63;
+    layers.hitting=true;
+    contact.phase=hitTime;
+    for(int mask=1;mask<=3;++mask) {
+        contact.mask=mask;
+        auto clip=mask==1?Clip::PawLeft:mask==2?Clip::PawRight:Clip::PawBoth;
+        auto before=sampleClip(Gait::Cat,clip,hitTime-.001,layers.heading);
+        CHECK(!before[ImpactL] && !before[ImpactR]);
+        auto hit=sampleClip(Gait::Cat,clip,hitTime,layers.heading);
+        auto live=compose(Gait::Cat,gait,layers,contact);
+        CHECK(live[ImpactL]==bool(mask&1) && live[ImpactR]==bool(mask&2));
+        CHECK(contact.leftX==hit[FL] && contact.leftZ==hit[FL+2]);
+        CHECK(contact.rightX==hit[FR] && contact.rightZ==hit[FR+2]);
+    }
+    // A full grip replaces both paws but must keep the strike and voice effects.
+    contact.grip=1;
+    layers.height=31;
+    layers.voicePhase=.5;
+    layers.loudness=.8;
+    auto p=compose(Gait::Cat,gait,layers,contact);
+    CHECK(p[FL+1]==31 && p[FR+1]==31 && p[FL+2]==reachZ && p[FR+2]==reachZ);
+    CHECK(p[ImpactL]==1 && p[ImpactR]==1 && p[Meow]==1 && p[Loud]==.8);
+    gait.movement.reduced=true;
+    contact={}; layers.hitting=false; layers.voicePhase=-1;
+    layers.clip=Clip::SpinFall;
+    CHECK(compose(Gait::Cat,gait,layers,contact)==sampleClip(Gait::Cat,Clip::SpinFall,.74));
+    layers.clip=Clip::Purr;
+    auto still=sampleClip(Gait::Rabbit,Clip::Purr,.5);
+    still[Yaw]=0;
+    CHECK(compose(Gait::Rabbit,gait,layers,contact)==still);
+}
 
 static void effects() {
     Effects fx{.875,4};
@@ -264,6 +338,8 @@ static void gait() {
 }
 
 int main() {
+    clips();
+    overlays();
     effects();
     curves();
     symmetry();

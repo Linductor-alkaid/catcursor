@@ -19,13 +19,6 @@
     height = 1080,
     yarn = true,
     loading = false;
-  // 17 scene values, 15 projected yarn points, then the clip catalog.
-  if (47 + animations.length * 2 !== out.length) throw Error("Clip catalog mismatch");
-  animations.forEach((name, i) => {
-    const clip = CatClips.clips[name];
-    out[47 + 2 * i] = clip.frames;
-    out[48 + 2 * i] = clip.duration;
-  });
   const tV = () => size * (Math.min(fA, height) < 560 ? 1.3 : 1.16) * (CatClips.animal === "pug" ? 0.95 : CatClips.animal === "hamster" ? 0.94 : 1);
   const toySize = () => size * (Math.min(fA, height) < 560 ? 1.2 : 1.15);
   let cA,
@@ -347,18 +340,8 @@
         if (!ZA) return;
         canvas.view(dpi, a / dpi - ZA.x, b / dpi - ZA.y);
         for (const hit of GA) canvas.impact(hit.x, hit.y, hit.s, hit.t);
-        canvas.pet(null, coat, ZA.x, ZA.y, ZA.scale, dpi, fA, height, 0);
+        canvas.pet(coat, ZA.x, ZA.y, ZA.scale, dpi, fA, height);
         return;
-      case 14: {
-        // Discrete viewing angles only apply to the frame inspector.
-        const clip = CatClips.clips[animations[a]],
-          yaw = (b * Math.PI) / 4;
-        const phase = c / (clip.loop ? clip.frames : clip.frames - 1);
-        const pose = clip.pose(phase, yaw);
-        pose.root.yaw += yaw;
-        canvas.pet(pose, coat, e / 2, e * 0.75, e / 192, 1, e, e, d);
-        return;
-      }
       case 13: {
         const p = centerOfBall();
         canvas.view(dpi, a / dpi - p.x, b / dpi - p.y);

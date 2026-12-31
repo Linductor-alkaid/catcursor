@@ -11,7 +11,7 @@ public:
     MotionBridge(JSContext* ctx,Yarn& yarn);
     ~MotionBridge();
     JSValue object() const;
-    static motion::Frame readPose(JSContext* ctx,JSValueConst pose);
+    static motion::Frame livePose(JSContext* ctx);
 private:
     struct State;
     std::unique_ptr<State> state;

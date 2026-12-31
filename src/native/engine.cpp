@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "canvas.h"
+#include "clips.h"
 #include "motion_bridge.h"
 #include "yarn.h"
 #include "rig.h"
@@ -95,12 +96,11 @@ void Settings::save() const {
 namespace {
 // See scene.js dispatch(). No filesystem, network or timer modules are loaded.
 enum Command { Reset, Layout, Recall, Move, Button, Wheel, Volume, Busy,
-               Action, Hold, Tick, Translate, DrawPet, DrawToy, DrawClip };
+               Action, Hold, Tick, Translate, DrawPet, DrawToy };
 struct Rig {
-    // See scene.js publish(): 17 scene values, 15 projected yarn points,
-    // then the frame count and duration for each of the 16 clips.
-    static constexpr int tail = 17, catalog = tail + 2*15, clips = 16;
-    double result[catalog + 2*clips]{};
+    // See scene.js publish(): 17 scene values and 15 projected yarn points.
+    static constexpr int tail=17;
+    double result[Yarn::outputSize]{};
     std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime{JS_NewRuntime(),JS_FreeRuntime};
     std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context{nullptr,JS_FreeContext};
     Yarn yarn;
@@ -352,19 +352,19 @@ int Engine::delay() const {
     return 16;
 }
 ClipInfo Engine::clipInfo(int clip) const {
-    if(!state->rig || clip<0 || clip>=Rig::clips) throw std::invalid_argument("Invalid clip");
-    const double* data=state->rig->result+Rig::catalog+2*clip;
-    return {int(data[0]),float(data[1])};
+    if(!state->rig || clip<0 || clip>=int(motion::Clip::Count)) throw std::invalid_argument("Invalid clip");
+    const auto& data=motion::catalog[clip];
+    return {data.frames,float(data.duration)};
 }
 void Engine::sample(Bitmap& b,int clip,int direction,int frame,bool bones,int side) {
-    if(!state->rig || clip<0 || clip>=Rig::clips || side<32 || side>2048) throw std::invalid_argument("Invalid preview");
+    if(!state->rig || clip<0 || clip>=int(motion::Clip::Count) || side<32 || side>2048) throw std::invalid_argument("Invalid preview");
     state->sync(settings);
     b.width=b.height=side;
     b.x=-side/2; b.y=-side*3/4;
     b.pixels.assign(size_t(side)*side*4,0);
     auto& rig=*state->rig;
     rig.canvas->begin(b);
-    rig.call(DrawClip,clip,direction,frame,bones,side);
+    rig.canvas->preview(state->coat,clip,direction,frame,bones,side);
     rig.canvas->end();
     ++b.revision;
 }

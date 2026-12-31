@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "yarn.h"
 #include "geometry.h"
 #include "engine.h"
 #include <plutovg.h>
@@ -25,12 +26,13 @@ enum Op {
 } // namespace
 
 struct Canvas::State {
+    Yarn& yarn;
     JSContext* ctx;
     JSValue obj = JS_UNDEFINED;
     plutovg_canvas_t* canvas = nullptr;
     std::vector<Ink> colors;
 
-    explicit State(JSContext* context) : ctx(context) {
+    State(JSContext* context,Yarn& ball) : yarn(ball),ctx(context) {
         // The archived rig uses a stable, shallow save/restore stack. Reserve
         // it once so drawing a frame never grows the vector on the hot path.
         colors.reserve(32);
@@ -182,6 +184,7 @@ struct Canvas::State {
                 plutovg_canvas_set_color(canvas,&state->colors.back().fill);
                 g.stripes(canvas,number(0)!=0,number(1));
                 break;
+            case 11: g.paintSmallPet(canvas,index(0),index(1),index(2)); break;
             case 10: {
                 if(argc!=2) throw std::runtime_error("Missing marking data");
                 double count=number(1);
@@ -194,8 +197,7 @@ struct Canvas::State {
                 g.face(canvas,buffer<double>(ctx,argv[0],Geometry::faceSize),number(1));
                 break;
             case 8:
-                if(argc!=1) throw std::runtime_error("Missing yarn data");
-                drawYarn(canvas,buffer<double>(ctx,argv[0],43));
+                state->yarn.draw(canvas);
                 break;
             case 6: {
                 const auto paths=g.zq(g.xA,number(0),index(1),{0,0,g.FA-1,g.pA-1});
@@ -218,7 +220,7 @@ struct Canvas::State {
         } catch(const std::exception& error) { return JS_ThrowInternalError(ctx,"%s",error.what()); }
     }
     void bindKernels(JSClassID id) {
-        const char* funcs[]={"samples","solve","depth","shadow","field","rim","contour","stripes","yarn","face","marking"};
+        const char* funcs[]={"samples","solve","depth","shadow","field","rim","contour","stripes","yarn","face","marking","smallPet"};
         for(int i=0;i<int(std::size(funcs));++i)
             JS_SetPropertyStr(ctx,obj,funcs[i],JS_NewCFunctionMagic(ctx,kernel,funcs[i],0,
                               JS_CFUNC_generic_magic,(id<<4)|i));
@@ -274,7 +276,7 @@ struct Canvas::State {
     }
 };
 
-Canvas::Canvas(JSContext* ctx) : state(std::make_unique<State>(ctx)) {
+Canvas::Canvas(JSContext* ctx,Yarn& yarn) : state(std::make_unique<State>(ctx,yarn)) {
     state->bind();
 }
 

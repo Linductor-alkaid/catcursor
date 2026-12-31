@@ -59,6 +59,9 @@ void Geometry::solve(double* data) {
     anatomy={in.vec(),in.vec(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),
              in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),
              in.read(),in.read(),in.read()!=0,in.read()!=0};
+    int species=in.count();
+    if(species>SmallPet::Rabbit) throw std::runtime_error("Invalid small pet");
+    pet.prepare(SmallPet::Kind(species),in.read(),p);
     auto& sk=skeleton;
     sk.solve(p,anatomy);
     static_assert(poseSize>=7*3+1+9+4*18+(Skeleton::segments+1)*3+6+12);
@@ -72,7 +75,12 @@ void Geometry::solve(double* data) {
     for(auto v:sk.tail) put(v);
     auto rot=sk.rotation;
     put({rot.cy,rot.sy,rot.cp}); put({rot.sp,rot.cr,rot.sr});
-    if(!anatomy.customEars) for(int ear=0;ear<2;++ear) for(double height:{0.,25.}) {
+    if(pet.kind!=SmallPet::Other) {
+        for(int ear=0;ear<2;++ear) {
+            put(sk.headAxes.transform(pet.tips[ear],sk.head));
+            put(sk.headAxes.transform(pet.coarse[ear][pet.count(false)-1].center,sk.head));
+        }
+    } else if(!anatomy.customEars) for(int ear=0;ear<2;++ear) for(double height:{0.,25.}) {
         auto section=catEar(ear?-1:1,p.ears[ear],height);
         put(sk.headAxes.transform(section.center,sk.head));
     }
@@ -166,6 +174,20 @@ void Geometry::samples(const double* data,size_t count,bool hi) {
     auto headPoint=[&](Vec3 v){ return axes.transform(v,sk.head); };
     emit(nA,sk.head,ellipsoid(axes,body.skull));
     group(nA,Z-1,2);
+    if(pet.kind!=SmallPet::Other) {
+        start=Z;
+        for(double side:{1.,-1.}) {
+            auto v=pet.cheek; v.x*=side;
+            emit(nA,headPoint(v),ellipsoid(axes,pet.radii));
+        }
+        group(nA,start,0);
+    }
+    if(pet.kind==SmallPet::Rabbit) for(int i:{2,3}) {
+        const auto& leg=sk.legs[i];
+        sphere(zA,add(leg.foot,leg.dir,-1),4.4,true);
+        sphere(zA,add(leg.foot,leg.dir,7),3.9,true);
+        group(zA,Z-2,0);
+    }
     for(int groups=in.count();groups>0;--groups) {
         start=Z;
         for(int i=in.count();i>0;--i) {
@@ -184,10 +206,12 @@ void Geometry::samples(const double* data,size_t count,bool hi) {
     }
     for(int ear=0;ear<2;++ear) {
         start=Z;
-        int part=ear?WA:vA, sections=body.customEars?in.count():(hi?12:6);
+        int part=ear?WA:vA;
+        int sections=pet.kind!=SmallPet::Other?pet.count(hi):body.customEars?in.count():(hi?12:6);
         for(int i=0;i<sections;++i) {
             double u=double(i)/(sections-1);
-            EarSection section=body.customEars ? EarSection{in.vec(),in.vec(),in.read(),in.read()}
+            EarSection section=pet.kind!=SmallPet::Other ? pet.sections(ear,hi)[i]
+                : body.customEars ? EarSection{in.vec(),in.vec(),in.read(),in.read()}
                 : catEar(ear?-1:1,pose.ears[ear],25*(.4*u+.6*u*u));
             Rotation tilt({0,section.pitch,0});
             Rotation roll({0,0,section.roll});

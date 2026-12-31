@@ -15,6 +15,7 @@ parser.add_argument('candidate', type=Path, help='directory with the new shared 
 parser.add_argument('--driver', type=Path, default=ROOT/'.cache/native-linux/cat_replay')
 parser.add_argument('--rounds', type=int, default=5)
 parser.add_argument('--all-clips', action='store_true', help='compare every frame in each gallery direction')
+parser.add_argument('--large-gallery', action='store_true', help='also sample each direction at 640x640')
 parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
 args = parser.parse_args()
 if args.rounds < 3:
@@ -37,6 +38,8 @@ def environment(lib):
 envs = [environment(lib) for lib in libs]
 # A pipe bounds memory regardless of the number and resolution of frames.
 options = ['--all-clips'] if args.all_clips else []
+if args.large_gallery:
+    options.append('--large-gallery')
 with subprocess.Popen([driver, 'write', *options], env=envs[0], stdout=subprocess.PIPE) as source:
     try:
         subprocess.run([driver, 'check', *options], env=envs[1], stdin=source.stdout, check=True)

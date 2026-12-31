@@ -1,5 +1,6 @@
 // Yarn drawing adapted from the original Cat Cursor scene.
 #include "geometry.h"
+#include "yarn.h"
 #include <plutovg.h>
 #include <algorithm>
 #include <cmath>
@@ -28,12 +29,10 @@ std::vector<Strand> strands() {
 }
 } // namespace
 
-void drawYarn(plutovg_canvas_t* canvas,const double* data) {
+void Yarn::draw(plutovg_canvas_t* canvas) const {
     static const auto lines=strands();
     constexpr double sinEl=Geometry::B, cosEl=Geometry::VA;
-    const double x=data[0], y=data[1], z=data[2], radius=data[3];
-    const double centerY=z*sinEl-(y+radius)*cosEl;
-    const double* m=data+4;
+    const double centerY=this->centerY();
     auto color=[&](const char* css) {
         plutovg_color_t ink;
         plutovg_color_parse(&ink,css,-1);
@@ -54,12 +53,12 @@ void drawYarn(plutovg_canvas_t* canvas,const double* data) {
         color(border?"#F6F6F3":"#E9B53A");
         plutovg_canvas_new_path(canvas);
         plutovg_canvas_move_to(canvas,float(x),float(z*sinEl-2));
-        const double* p=data+13;
-        for(int i=1;i<15;++i,p+=2) {
-            double a=p[1]*sinEl-1.5, b=p[3]*sinEl-1.5;
-            plutovg_canvas_quad_to(canvas,float(p[0]),float(a),float((p[0]+p[2])/2),float((a+b)/2));
+        for(int i=1;i<segments;++i) {
+            auto p=thread[i-1],next=thread[i];
+            double a=p.z*sinEl-1.5, b=next.z*sinEl-1.5;
+            plutovg_canvas_quad_to(canvas,float(p.x),float(a),float((p.x+next.x)/2),float((a+b)/2));
         }
-        plutovg_canvas_line_to(canvas,float(p[0]),float(p[1]*sinEl-1.5));
+        plutovg_canvas_line_to(canvas,float(thread.back().x),float(thread.back().z*sinEl-1.5));
         plutovg_canvas_set_line_width(canvas,float(radius*.135+(border?5:0)));
         plutovg_canvas_stroke(canvas);
         plutovg_canvas_arc(canvas,float(x),float(centerY),float(radius+(border?3.4:0)),0,6.283185307179586f,false);

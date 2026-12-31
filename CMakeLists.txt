@@ -93,7 +93,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
     CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
 set(animation_sources ${native}/motion.cpp ${native}/motion_bridge.cpp
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
-    ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp)
+    ${native}/small_pet.cpp ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp ${native}/yarn_physics.cpp)
 add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp
     ${animation_sources} ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
 # Match the separate binary64 multiply/add operations in the reference rig.

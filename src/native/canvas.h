@@ -4,12 +4,13 @@
 #include <quickjs.h>
 
 namespace cat {
+class Yarn;
 struct Bitmap;
 
 // The JS context owns the runtime and must outlive the drawing context.
 class Canvas {
 public:
-    explicit Canvas(JSContext* ctx);
+    Canvas(JSContext* ctx,Yarn& yarn);
     ~Canvas();
     JSValue object() const; // Borrowed, reused across frames.
     void begin(Bitmap& bitmap);

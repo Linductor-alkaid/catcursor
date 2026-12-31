@@ -1,6 +1,9 @@
 #include "motion_bridge.h"
+#include "yarn.h"
 #include "motion.h"
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <stdexcept>
 
@@ -46,23 +49,29 @@ double numeric(JSContext* ctx,JSValueConst value) {
         throw std::invalid_argument("Invalid animation channel");
     return n;
 }
-enum Op { Rest, Clone, Idle, Mirror, Compile, Sample, Reset, Start, TakeYaw, Update, Stretch, Strike };
+enum Op { Rest, Clone, Idle, Mirror, Compile, Sample, Reset, Start, TakeYaw, Update, Stretch, Strike, SetIdle,
+                BallReset, BallLayout, BallX, BallY, BallSize, BallNear, BallHit, BallDrop,
+                BallRelease, BallMove, BallStep, BallPublish };
 struct Method { const char* name; Op op; int arity; };
 constexpr Method methods[]={
-    {"rest",Rest,0}, {"clone",Clone,1}, {"idle",Idle,2}, {"mirror",Mirror,1},
+    {"rest",Rest,0}, {"clone",Clone,1}, {"setIdle",SetIdle,1}, {"idle",Idle,1}, {"mirror",Mirror,1},
     {"compile",Compile,2}, {"sample",Sample,2}, {"reset",Reset,1}, {"start",Start,1},
-    {"takeYaw",TakeYaw,0}, {"update",Update,12}, {"stretch",Stretch,3}, {"strike",Strike,6}
+    {"takeYaw",TakeYaw,0}, {"update",Update,12}, {"stretch",Stretch,3}, {"strike",Strike,6},
+    {"ballReset",BallReset,0}, {"ballLayout",BallLayout,4}, {"ballX",BallX,0}, {"ballY",BallY,0},
+    {"ballSize",BallSize,0}, {"ballNear",BallNear,3}, {"ballHit",BallHit,5}, {"ballDrop",BallDrop,0},
+    {"ballRelease",BallRelease,1}, {"ballMove",BallMove,3}, {"ballStep",BallStep,13}, {"ballPublish",BallPublish,6}
 };
 } // namespace
 
 struct MotionBridge::State {
+    Yarn& yarn;
     JSContext* ctx;
     JSAtom names[groupCount]{},fields[Count]{};
-    Frame rest{};
+    Frame rest{},idlePose{};
     Mixer mixer;
     std::vector<Curve> clips;
     JSValue obj=JS_UNDEFINED;
-    explicit State(JSContext* context):ctx(context) {}
+    State(JSContext* context,Yarn& ball):yarn(ball),ctx(context) {}
     ~State() {
         JS_SetContextOpaque(ctx,nullptr);
         JS_FreeValue(ctx,obj);
@@ -102,15 +111,19 @@ struct MotionBridge::State {
     }
     // For overlays, update the caller's pose in place. A new sampled pose
     // must own all its groups: species callbacks mutate them independently.
-    JSValue write(const Frame& frame,JSValueConst target=JS_UNDEFINED) const {
+    JSValue write(const Frame& frame,JSValueConst target=JS_UNDEFINED,const Frame* before=nullptr) const {
         bool create=JS_IsUndefined(target);
         Local pose{ctx,create?JS_NewObject(ctx):JS_DupValue(ctx,target)};
         if(JS_IsException(pose.value)) return JS_EXCEPTION;
         for(int g=0;g<groupCount;++g) {
+            const int first=groups[g].first;
+            // Preserve signed zero. An unchanged group needs no QuickJS property access.
+            if(before && !std::memcmp(&frame[first],&(*before)[first],(endOf(g)-first)*sizeof(double))) continue;
             Local group{ctx,create?JS_NewObject(ctx):JS_GetProperty(ctx,pose.value,names[g])};
             if(JS_IsException(group.value)) return JS_EXCEPTION;
             for(int i=groups[g].first;i<endOf(g);++i)
-                if(JS_SetProperty(ctx,group.value,fields[i],JS_NewFloat64(ctx,frame[i]))<0) return JS_EXCEPTION;
+                if((!before || std::memcmp(&frame[i],&(*before)[i],sizeof(double))) &&
+                   JS_SetProperty(ctx,group.value,fields[i],JS_NewFloat64(ctx,frame[i]))<0) return JS_EXCEPTION;
             if(create && JS_SetProperty(ctx,pose.value,names[g],group.release())<0) return JS_EXCEPTION;
         }
         return pose.release();
@@ -145,6 +158,7 @@ struct MotionBridge::State {
         if(!state) return JS_ThrowInternalError(ctx,"No animation state");
         auto& self=*state;
         auto& mixer=self.mixer;
+        auto& ball=self.yarn;
         auto num=[&](int i){ return numeric(ctx,args[i]); };
         auto sample=[&](int i){
             double id=num(i);
@@ -153,6 +167,29 @@ struct MotionBridge::State {
         };
         try {
             switch(op) {
+            case BallReset: ball=Yarn{}; return JS_UNDEFINED;
+            case BallLayout: ball.layout(num(0),num(1),num(2),num(3)!=0); return JS_UNDEFINED;
+            case BallX: return JS_NewFloat64(ctx,ball.centerX());
+            case BallY: return JS_NewFloat64(ctx,ball.centerY());
+            case BallSize: return JS_NewFloat64(ctx,ball.size());
+            case BallNear: return JS_NewBool(ctx,ball.nearPointer(num(0),num(1),num(2)!=0));
+            case BallHit: ball.hit(num(0),num(1),num(2),num(3),int(std::clamp(num(4),-1.,1.))); return JS_UNDEFINED;
+            case BallDrop: ball.drop(); return JS_UNDEFINED;
+            case BallRelease: ball.release(num(0)!=0); return JS_UNDEFINED;
+            case BallMove: ball.translate(num(0),num(1),num(2)!=0); return JS_UNDEFINED;
+            case BallStep:
+                ball.step(num(0),{num(1),num(2),num(3),num(4)},{num(5)!=0,num(6),num(7),num(8)},
+                          num(9),num(10),num(11),num(12)!=0);
+                return JS_UNDEFINED;
+            case BallPublish: {
+                size_t bytes=0;
+                auto out=JS_GetArrayBuffer(ctx,&bytes,args[0]);
+                if(!out || bytes<Yarn::outputSize*sizeof(double)) throw std::invalid_argument("Invalid scene buffer");
+                ball.publish(reinterpret_cast<double*>(out),num(1),num(2)!=0,num(3)!=0,num(4)!=0,num(5));
+                return JS_UNDEFINED;
+            }
+            case SetIdle: self.idlePose=self.read(args[0]); return JS_UNDEFINED;
+            case Idle: { Frame p=self.idlePose; idle(p,num(0)); return self.write(p); }
             case Rest: return self.write(self.rest);
             case Compile: return self.compile(args[0],args[1]);
             case Sample: {
@@ -163,10 +200,10 @@ struct MotionBridge::State {
             case Start: mixer.start(num(0)); return JS_UNDEFINED;
             case TakeYaw: return JS_NewFloat64(ctx,mixer.takeYaw());
             }
-            Frame p=self.read(args[0]);
+            const Frame before=self.read(args[0]);
+            Frame p=before;
             switch(op) {
             case Clone: return self.write(p);
-            case Idle: idle(p,num(1)); return self.write(p);
             case Mirror: mirror(p); return self.write(p);
             case Reset: mixer={}; mixer.previous=mixer.current=p; return JS_UNDEFINED;
             case Update:
@@ -181,11 +218,11 @@ struct MotionBridge::State {
             }
             default: throw std::invalid_argument("Invalid motion operation");
             }
-            return self.write(p,args[0]);
+            return self.write(p,args[0],&before);
         } catch(const std::exception& e) { return JS_ThrowInternalError(ctx,"%s",e.what()); }
     }
 };
-MotionBridge::MotionBridge(JSContext* ctx):state(std::make_unique<State>(ctx)) { state->bind(); }
+MotionBridge::MotionBridge(JSContext* ctx,Yarn& yarn):state(std::make_unique<State>(ctx,yarn)) { state->bind(); }
 MotionBridge::~MotionBridge()=default;
 JSValue MotionBridge::object() const { return state->obj; }
 } // namespace cat

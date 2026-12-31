@@ -10,7 +10,7 @@ using namespace cat;
 using Clock=std::chrono::steady_clock;
 
 struct Replay {
-    bool compare=false, bench=false, allClips=false;
+    bool compare=false, bench=false, allClips=false, largeGallery=false;
     int frames=0, coat=0;
     struct Timing {
         int count=0;
@@ -138,16 +138,29 @@ struct Replay {
             }
             update.add(start,length);
         }
-        if(bench) return;
+        if(!bench) gallery(e,192,allClips);
+    }
+    void largePreviews() {
+        // Start with a fresh rig so landmarks do not depend on the last
+        // standard-size draw, or on whether --all-clips was supplied.
+        Engine e;
+        e.settings.coat=coat;
+        e.settings.sound=false;
+        e.bounds({{0,0,1280,800}},1);
+        e.reset({420,300});
+        gallery(e,640,false);
+    }
+    void gallery(Engine& e,int side,bool everyFrame) {
         Bitmap gallery;
         for(int clip=0;clip<16;++clip) {
             int count=e.clipInfo(clip).frames;
             for(int dir=0;dir<8;++dir) {
-                int first=allClips ? 0 : (count-1)*dir/7;
-                int end=allClips ? count : first+1;
+                int phase=side==192 ? dir : (clip+dir*3)%8;
+                int first=everyFrame ? 0 : (count-1)*phase/7;
+                int end=everyFrame ? count : first+1;
                 for(int frame=first;frame<end;++frame) {
-                    e.sample(gallery,clip,dir,frame,(dir+clip)%2,192);
-                    image(gallery,"gallery"); ++frames;
+                    e.sample(gallery,clip,dir,frame,(dir+clip)%2,side);
+                    image(gallery,side==192?"gallery":"large gallery"); ++frames;
                 }
             }
         }
@@ -167,8 +180,16 @@ int main(int argc,char** argv) try {
         if(replay.coat<0 || replay.coat>=int(std::size(coats))) throw std::runtime_error("invalid coat");
         replay.run();
     } else {
-        replay.allClips=argc==3 && std::string(argv[2])=="--all-clips";
-        for(;replay.coat<int(std::size(coats));++replay.coat) replay.run();
+        for(int i=2;i<argc;++i) {
+            std::string option=argv[i];
+            if(option=="--all-clips") replay.allClips=true;
+            else if(option=="--large-gallery") replay.largeGallery=true;
+            else throw std::runtime_error("unknown option: "+option);
+        }
+        for(;replay.coat<int(std::size(coats));++replay.coat) {
+            replay.run();
+            if(replay.largeGallery) replay.largePreviews();
+        }
     }
     if(replay.compare) {
         if(std::cin.peek()!=EOF) throw std::runtime_error("trailing reference data");

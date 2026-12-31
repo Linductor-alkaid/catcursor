@@ -1,5 +1,6 @@
 #pragma once
 #include "pose.h"
+#include "small_pet.h"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -23,6 +24,8 @@ struct Geometry {
     Pose pose{};
     Anatomy anatomy{};
     Skeleton skeleton{};
+    SmallPet pet{};
+    void paintSmallPet(plutovg_canvas* canvas,int fur,int light,int pink) const;
     using Values=std::array<double,maxSamples>;
     Values kA,PA,Uq,pq,Pq,wq,Bq,xy,xq,lV,RV,eV,MV,M,depthVar,hA,d,DA,n,Y,s;
     std::array<double,l> q,V;
@@ -58,5 +61,4 @@ struct Geometry {
     void shadow(plutovg_canvas* canvas,double alpha,double scale,double x,double z,bool hi);
     void vq(int step);
 };
-void drawYarn(plutovg_canvas* canvas,const double* data);
 } // namespace cat

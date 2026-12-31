@@ -198,7 +198,8 @@ function createRig(__rig, motion) {
                   Q.earL.pitch || 0, Q.earL.splay || 0, Q.earR.pitch || 0, Q.earR.splay || 0,
                   ...fA.skull, ...b.foot, Eq.head, Eq.headPull, fA.upper, fA.fore, fA.thigh, fA.shin,
                   fA.tailLen, fA.tailR0, fA.tailR1, ...b.pelvis, ...b.mid, ...b.chest, ...b.neck,
-                  ...b.front, ...b.back[0], ...b.back[1], b.paw, Eq.earMelt, +!!Eq.ears, +!!Eq.earLoose], i);
+                  ...b.front, ...b.back[0], ...b.back[1], b.paw, Eq.earMelt, +!!(Eq.ears || Eq.smallPet), +!!Eq.earLoose,
+                  Eq.smallPet || 0, Q.ham?.cheek ?? Q.rab?.tip ?? 0], i);
         __rig.solve(data.buffer);
         i = 0;
         function read(v) { v.x = data[i++]; v.y = data[i++]; v.z = data[i++]; }
@@ -219,7 +220,6 @@ function createRig(__rig, motion) {
         return p;
       }
       function buildSamples(p, Q, hi) {
-        // Preserve callback order: the rabbit skull updates ear flexion.
         const data = shapes;
         let i = 0;
         function put(v) { data[i++] = v.x; data[i++] = v.y; data[i++] = v.z; }
@@ -249,10 +249,10 @@ function createRig(__rig, motion) {
         o.fillStyle = gq.rim;
         __rig.rim(scale);
       }
+      const rgb = (color) => color ? parseInt(color.slice(1), 16) : -1;
       function drawFace(pose, scale) {
         // Animated channels first, then immutable dimensions and RGB palettes.
         if (!gq.faceData) {
-          const rgb = (color) => color ? parseInt(color.slice(1), 16) : -1;
           const kind = gq.animal === "hamster" ? 2 : gq.animal === "rabbit" ? 3 : Eq.mouth ? 1 : 0;
           gq.faceData = new Float64Array(30);
           gq.faceData.set([fA.eyeAz, fA.eyeEl, fA.eyeR, fA.eyeW, fA.spinEl, fA.spinR, fA.spokeL, fA.spokeW,
@@ -679,10 +679,11 @@ function createRig(__rig, motion) {
         o.fillStyle = gq.fur;
         o.contour(0, 1);
         o.fill();
-        if (Eq.paint) {
+        if (Eq.paint || Eq.smallPet) {
           o.save();
           o.clip();
-          Eq.paint(o, pose, Q, nq, { hi, coat: gq });
+          if (Eq.smallPet) o.smallPet(rgb(gq.fur), rgb(gq.cream || gq.light), rgb(gq.pink));
+          else Eq.paint(o, pose, Q, nq, { hi, coat: gq });
           o.restore();
           if (gq.stripe) o.contour(0, 1);
         }
@@ -738,30 +739,6 @@ function createRig(__rig, motion) {
           up: (o) => o._.up,
           back: (o) => o._.back,
           spine: (o, Q) => _q(o.pelvis, o._.mid, o.chest, Q),
-          lump: (o, Q, y, F, J, G, X, A) => {
-            const e = Q.headAxes,
-              a = Tq(Q._.hp(y, F, J)),
-              c = [Tq(e.x), Tq(e.y), Tq(e.z)],
-              h = [G, X, A];
-            for (let p = 0; p < 40; p++) {
-              const T = (p / 40) * jA,
-                R = rA(T),
-                iA = z(T);
-              let W = 0,
-                b = 0,
-                qA = 0;
-              const i = c.map((I, E) => {
-                const S = (I.x * R + I.y * iA) * h[E];
-                return ((qA += S * S), S);
-              });
-              ((qA = aq(qA) || 1),
-                c.forEach((I, E) => {
-                  ((W += (I.x * h[E] * i[E]) / qA), (b += (I.y * h[E] * i[E]) / qA));
-                }),
-                p ? o.lineTo(a.x + W, a.y + b) : o.moveTo(a.x + W, a.y + b));
-            }
-            o.closePath();
-          },
         },
         Hq = {
           drawPose,
@@ -814,9 +791,9 @@ function createRig(__rig, motion) {
           Kq.merge(
             aV({ pelvis: { y: 28, z: -16.5 }, chest: { y: 29.5, z: 14 }, head: { y: 53, z: 23 } }),
             q || {},
-          ),
-        yq = IV({ tail: { lift: 50 * B, curlUp: 55 * B, side: 0, curlSide: 0 } });
-      const DV = (phase) => motion.idle(yq, phase);
+          );
+      motion.setIdle(IV({ tail: { lift: 50 * B, curlUp: 55 * B, side: 0, curlSide: 0 } }));
+      const DV = (phase) => motion.idle(phase);
       const Fq = DV(0),
         gq = { stride: 40, duty: 0.62 },
         Eq = { legBL: 0, legFL: 0.25, legBR: 0.5, legFR: 0.75 };
@@ -2935,14 +2912,7 @@ function createRig(__rig, motion) {
         eq = {
           head: 0.92,
           skull: [24.5, 20.5, 21],
-          cheek: [12, 10, 11],
-          cx: 15,
-          cy: -8.5,
-          cz: 6,
           bodyR: 18,
-          earX: 19,
-          earY: 16,
-          earR: 7.2,
           bz: 0.55,
           hy: 0.62,
           hz: 0.6,
@@ -2952,197 +2922,6 @@ function createRig(__rig, motion) {
           tlen: 11.5,
           tr: [3, 2.6],
         };
-      function iq(M, _, hA) {
-        const d = { x: 0, y: M.SE, z: M.CE },
-          DA = M.nrm(M.V(...hA.map((l) => M.dot(l, d) / M.dot(l, l)))),
-          n = M.nrm(M.cross(QA(DA.y) < 0.9 ? M.V(0, 1, 0) : M.V(1, 0, 0), DA)),
-          Y = M.cross(DA, n),
-          s = M.project(_),
-          t = hA.map(M.project);
-        return {
-          q: DA,
-          e1: n,
-          e2: Y,
-          at: (l, q, V) => [
-            s.x + t[0].x * l + t[1].x * q + t[2].x * V,
-            s.y + t[0].y * l + t[1].y * q + t[2].y * V,
-          ],
-          depth: s.depth,
-          rim(l) {
-            const q = z(l),
-              V = VA(l);
-            return this.at(n.x * q + Y.x * V, n.y * q + Y.y * V, n.z * q + Y.z * V);
-          },
-        };
-      }
-      const cq = (M, _) => {
-          (_.forEach((hA, d) => (d ? M.lineTo(hA[0], hA[1]) : M.moveTo(hA[0], hA[1]))), M.closePath());
-        },
-        HA = (M, _, hA, d, DA) => {
-          const n = $A(d.x - _.x, d.y - _.y),
-            Y = Math.atan2(d.y - _.y, d.x - _.x),
-            s = Math.acos(aq(-1, qq(1, (hA - DA) / aq(n, 0.001))));
-          if (n <= QA(hA - DA)) {
-            const [t, l] = hA > DA ? [_, hA] : [d, DA];
-            (M.moveTo(t.x + l, t.y), M.arc(t.x, t.y, l, 0, JA));
-            return;
-          }
-          (M.arc(_.x, _.y, hA, Y + s, Y - s + JA), M.arc(d.x, d.y, DA, Y - s, Y + s), M.closePath());
-        },
-        LA = (M, _, hA = 28) =>
-          cq(
-            M,
-            Array.from({ length: hA }, (d, DA) => _.rim((DA / hA) * JA)),
-          );
-      function tA(M, _, hA, d, DA, n, Y = 24) {
-        d = _.nrm(d);
-        const s = hA.q,
-          t = _.dot(d, s),
-          l = rA(1 - DA * DA),
-          q = _.sub(s, _.V(d.x * t, d.y * t, d.z * t)),
-          V = _.len(q),
-          r = _.nrm(q, QA(d.y) < 0.9 ? _.nrm(_.V(d.z, 0, -d.x)) : _.V(1, 0, 0)),
-          g = _.cross(d, r),
-          C = V < 1e-5 ? (t > 0 ? -2 : 2) : (-DA * t) / (l * V);
-        if (C >= 1 && t < DA) return;
-        const w = [],
-          L = C >= 1 ? 0 : C <= -1 ? lA : Math.acos(C),
-          P = (EA) => {
-            const Z = l * z(EA),
-              IA = l * VA(EA);
-            return _.V(
-              d.x * DA + r.x * Z + g.x * IA,
-              d.y * DA + r.y * Z + g.y * IA,
-              d.z * DA + r.z * Z + g.z * IA,
-            );
-          };
-        if (((M.fillStyle = n), M.beginPath(), !L)) LA(M, hA, 40);
-        else {
-          const EA = aq(6, Math.ceil((Y * L) / lA));
-          for (let Z = 0; Z <= EA; Z++) {
-            const IA = P(L * ((2 * Z) / EA - 1));
-            w.push(hA.at(IA.x, IA.y, IA.z));
-          }
-          if (L < lA) {
-            const Z = P(L),
-              IA = Math.atan2(_.dot(Z, hA.e2), _.dot(Z, hA.e1)),
-              zA = Math.atan2(_.dot(d, hA.e2), _.dot(d, hA.e1)) - IA,
-              rq = Math.atan2(VA(zA), z(zA)),
-              nA = Math.ceil(QA(rq) * 6);
-            for (let vA = 1; vA < 2 * nA; vA++) w.push(hA.rim(IA + (rq * vA) / nA));
-          }
-          cq(M, w);
-        }
-        M.fill();
-      }
-      const Qq = (() => {
-        const M = (l) => {
-            const q = $A(...l);
-            return l.map((V) => V / q);
-          },
-          _ = (l, q) => l[0] * q[0] + l[1] * q[1] + l[2] * q[2],
-          d = [],
-          DA = [
-            [M([0.62, -0.5, 0.62]), 0.79],
-            [M([-0.62, -0.5, 0.62]), 0.79],
-            [M([0, -0.6, 1]), 0.82],
-          ],
-          n = M([0, -0.62, 1]),
-          Y = [1, 0, 0],
-          s = [0, n[2], -n[1]],
-          t = (l, q) => [0, 1, 2].map((V) => n[V] * z(q) + (Y[V] * z(l) + s[V] * VA(l)) * VA(q));
-        for (let l = 0; l < 64; l++) {
-          let q = 1.6;
-          for (; q > 0.1 && !DA.some(([V, r]) => _(t((l / 64) * JA, q), V) > r);) q -= 0.005;
-          d.push(q);
-        }
-        for (let l = 0; l < 5; l++) {
-          const q = d.slice();
-          for (let V = 0; V < 64; V++) d[V] = (q[(V + 64 - 1) % 64] + 2 * q[V] + q[(V + 1) % 64]) / 4;
-        }
-        return d.map((l, q) => {
-          const V = t((q / 64) * JA, l);
-          return { x: V[0], y: V[1], z: V[2] };
-        });
-      })();
-      function wA(M, _, hA, d) {
-        const DA = Qq,
-          n = DA.length,
-          Y = DA.map((g) => _.dot(g, hA.q));
-        let s = 0;
-        for (; s < n && Y[s] > 0;) s++;
-        if (s < n) {
-          let g = 0;
-          for (; g < n && Y[(s + g) % n] <= 0;) g++;
-          if (g === n) return;
-        }
-        const t = [],
-          l = (g, C) => {
-            const w = Y[g] / (Y[g] - Y[C]),
-              L = _.lerpV(DA[g], DA[C], w);
-            return Math.atan2(_.dot(L, hA.e2), _.dot(L, hA.e1));
-          };
-        let q = null,
-          V = null;
-        const r = (g, C) => {
-          let w = (C - g) % JA;
-          (w < 0 && (w += JA), w > lA * 1.5 && (w -= JA));
-          const L = Math.ceil(QA(w) * 6);
-          for (let P = 1; P < L; P++) t.push(hA.rim(g + (w * P) / L));
-        };
-        for (let g = 0; g < n; g++) {
-          const C = (s + g) % n,
-            w = (C + 1) % n;
-          if ((Y[C] > 0 && t.push(hA.at(DA[C].x, DA[C].y, DA[C].z)), Y[C] > 0 != Y[w] > 0)) {
-            const L = l(C, w);
-            (Y[w] > 0 ? (q != null ? r(q, L) : (V = L)) : (q = L), t.push(hA.rim(L)));
-          }
-        }
-        (q != null && V != null && r(q, V), (M.fillStyle = d), M.beginPath(), cq(M, t), M.fill());
-      }
-      const Wq = (M, _) => ({ x: M.x * _, y: M.y * _, z: M.z * _ }),
-        tV = (M) => {
-          const _ = (M.ham || {}).cheek || 0;
-          return {
-            x: eq.cx + 2.5 * _,
-            y: eq.cy,
-            z: eq.cz,
-            r: [eq.cheek[0] + 3.4 * _, eq.cheek[1] + 2.6 * _, eq.cheek[2] + 2 * _],
-          };
-        };
-      function fq(M) {
-        const _ = tV(M);
-        return [[Object.assign({}, _), Object.assign({}, _, { x: -_.x })]];
-      }
-      const Oq = (M, _) => {
-        const hA = -jA(_.pitch, -0.5, 1.7) * 0.8,
-          d = -0.52 - 0.5 * jA(_.splay, -0.6, 1),
-          DA = eq.earR,
-          n = eq.earX - 4,
-          Y = eq.earY - 5,
-          s = -2,
-          t = DA * 0.95 * z(hA),
-          l = DA * 0.95 * VA(hA);
-        return { x: M * (n - t * VA(d)), y: Y + t * z(d), z: s + l, a: hA, b: M * d, r: DA };
-      };
-      function wV(M, _) {
-        const hA = Oq(M, _),
-          d = [];
-        for (let DA = 0; DA < 3; DA++) {
-          const n = 1 - DA * 0.18;
-          d.push({
-            x: hA.x * n + M * (eq.earX - 6) * (1 - n),
-            y: hA.y * n + (eq.earY - 7) * (1 - n),
-            z: hA.z * n - 2 * (1 - n),
-            hw: hA.r,
-            hh: hA.r,
-            th: hA.r,
-            a: hA.a,
-            b: hA.b,
-          });
-        }
-        return d;
-      }
       const _q = {
         S: [
           7,
@@ -3262,132 +3041,6 @@ function createRig(__rig, motion) {
           M
         );
       }
-      function Tq(M, _, hA, d, DA) {
-        const n = hA.headAxes,
-          Y = [n.x, n.y, n.z].map(_.project),
-          s = _.project(_.hp(hA, 0, d.y * DA, d.z * DA)),
-          t = Y[0].x * d.x * DA,
-          l = Y[0].y * d.x * DA,
-          q = [];
-        for (let V = 0; V < 40; V++) {
-          const r = (V / 40) * JA,
-            g = z(r),
-            C = VA(r),
-            w = Y.map((IA, zA) => (IA.x * g + IA.y * C) * d.r[zA] * DA),
-            L = $A(...w) || 1,
-            P = t * g + l * C > 0 ? 1 : -1;
-          let EA = s.x + P * t,
-            Z = s.y + P * l;
-          (Y.forEach((IA, zA) => {
-            ((EA += (IA.x * d.r[zA] * DA * w[zA]) / L), (Z += (IA.y * d.r[zA] * DA * w[zA]) / L));
-          }),
-            q.push([EA, Z]));
-        }
-        cq(M, q);
-      }
-      function gV(M, _, hA, d, { coat: DA }) {
-        const { V: n, project: Y, smooth: s } = d,
-          t = _.headAxes,
-          l = d.DIM.skull,
-          q = Y(_.head).depth,
-          V = d.nrm(d.sub(_.chest, _.pelvis), n(0, 1, 0)),
-          r = d.back(_),
-          g = d.cross(r, V),
-          C = d.len(d.sub(_.chest, _.pelvis)) / 2,
-          w = eq.bodyR + 1.5,
-          L = d.up(_),
-          P = iq(d, d.lerpV(_.pelvis, _.chest, 0.5), [Wq(g, w), Wq(r, w), Wq(V, C + w)]),
-          EA = ["legFL", "legFR", "legBL", "legBR"]
-            .map((vA) => {
-              const WA = _[vA],
-                jq = Y(WA._front ? d.lerpV(WA.hip, _.chest, 0.22) : WA.knee),
-                YA = Y(WA.paw),
-                vq = WA.dir,
-                hq = d.nrm(d.cross(n(0, 1, 0), vq), n(1, 0, 0)),
-                oq = iq(d, WA.foot, [Wq(hq, 5.4), Wq(d.cross(vq, hq), 4.8), Wq(vq, 7.2)]),
-                XA = Y(WA.foot),
-                Sq = WA._front ? s(WA.paw.y - hA.root.y, 12, 26) : 1,
-                FA = s(oq.depth - P.depth, -7, -1),
-                pA = qq(FA, s(oq.depth - q, 3, 9)),
-                mq = (uq) => {
-                  uq > 0 &&
-                    Sq > 0 &&
-                    ((M.fillStyle = DA.fur),
-                    M.beginPath(),
-                    WA._front ? HA(M, jq, 5 * Sq * uq, YA, 4.6 * Sq * uq) : HA(M, jq, 8.2 * uq, YA, 5 * uq),
-                    M.fill());
-                },
-                qV = (uq) => {
-                  uq <= 0 ||
-                    ((M.fillStyle = DA.pink),
-                    M.beginPath(),
-                    cq(
-                      M,
-                      Array.from({ length: 20 }, (yV, j) => {
-                        const xA = oq.rim((j / 20) * JA);
-                        return [XA.x + (xA[0] - XA.x) * uq, XA.y + (xA[1] - XA.y) * uq];
-                      }),
-                    ),
-                    M.fill());
-                };
-              return { depth: oq.depth, overBody: FA, overHead: pA, fur: mq, paw: qV };
-            })
-            .sort((vA, WA) => vA.depth - WA.depth),
-          Z = (vA) => {
-            for (const WA of EA) WA.fur(vA(WA));
-            for (const WA of EA) WA.paw(vA(WA));
-          },
-          IA = tV(hA),
-          zA = iq(d, _.head, [Wq(t.x, l[0] * 1.14), Wq(t.y, l[1] * 1.06), Wq(t.z, l[2] * 1.05)]),
-          rq = (vA) => {
-            vA <= 0 ||
-              (M.save(),
-              M.beginPath(),
-              d.lump(M, _, 0, 0, 0, l[0] * vA, l[1] * vA, l[2] * vA),
-              Tq(M, d, _, IA, vA),
-              (M.fillStyle = DA.fur),
-              M.fill(),
-              M.clip(),
-              wA(M, d, zA, DA.cream),
-              M.restore());
-          },
-          nA = s(q - P.depth, -8, 0);
-        (Z((vA) => (vA.overBody < 1 ? 1 : 0)),
-          nA < 1 && rq(1),
-          (M.fillStyle = DA.fur),
-          M.beginPath(),
-          LA(M, P),
-          M.fill(),
-          tA(M, d, P, n(0, -1, Gq(0.35, 0.1, L)), Gq(0.56, 0.42, L), DA.cream),
-          Z((vA) => (vA.overHead < 1 ? vA.overBody : 0)),
-          rq(nA));
-        for (const vA of [1, -1]) {
-          const WA = Oq(vA, vA > 0 ? hA.earL : hA.earR),
-            jq = z(WA.a),
-            YA = VA(WA.a),
-            vq = z(WA.b),
-            hq = VA(WA.b),
-            oq = (pA, mq, qV) => {
-              const uq = mq * jq - qV * YA,
-                yV = mq * YA + qV * jq,
-                j = pA * vq - uq * hq,
-                xA = pA * hq + uq * vq;
-              return n(
-                t.x.x * j + t.y.x * xA + t.z.x * yV,
-                t.x.y * j + t.y.y * xA + t.z.y * yV,
-                t.x.z * j + t.y.z * xA + t.z.z * yV,
-              );
-            },
-            XA = iq(d, d.hp(_, WA.x, WA.y, WA.z), [oq(WA.r, 0, 0), oq(0, WA.r, 0), oq(0, 0, WA.r)]),
-            Sq = Y((vA > 0 ? _.earL : _.earR).tip),
-            FA =
-              s(Sq.depth + WA.r - d.depthAt(Sq.x, Sq.y, (1 << d.EARL) | (1 << d.EARR) | (1 << d.SKULL)), 2, 7) *
-              s(XA.depth - q, -16, -9);
-          FA <= 0 || tA(M, d, XA, n(vA * 0.6, 0.05, 1), Gq(1, 0.72, FA), DA.pink, 16);
-        }
-        for (const vA of EA) vA.fur(vA.overHead ** 4);
-        for (const vA of EA) vA.paw(vA.overHead);
-      }
       aV.addAnimal("hamster", {
         coats: {
           hamster: {
@@ -3447,10 +3100,8 @@ function createRig(__rig, motion) {
         earLoose: !0,
         word: "SQUEAK",
         mouth: !1,
-        skull: fq,
-        ears: wV,
+        smallPet: 1,
         pose: iV,
-        paint: gV,
       });
       const cA = (M, _, hA, d, DA) => (
           (M.tail.phase = 1.5 * yq(_, hA, d, (d - hA) * 0.25) * OA.sin((DA * (_ - hA)) / (d - hA))),
@@ -3668,191 +3319,8 @@ function createRig(__rig, motion) {
         iq = {
           head: 0.84,
           skull: [22.5, 20.5, 21.5],
-          cheek: [9, 8.5, 9.5],
-          cx: 12,
-          cy: -8,
-          cz: 8,
-          earLen: 35,
-          earW: 6.6,
-          earT: 4,
-          earX: 8.5,
-          earY: 12,
-          earZ: -3,
-          splay: 0.2,
-          fold: [0, 0],
         };
-      function cq(n, Y, s) {
-        const t = { x: 0, y: n.SE, z: n.CE },
-          l = n.nrm(n.V(...s.map((C) => n.dot(C, t) / n.dot(C, C)))),
-          q = n.nrm(n.cross(QA(l.y) < 0.9 ? n.V(0, 1, 0) : n.V(1, 0, 0), l)),
-          V = n.cross(l, q),
-          r = n.project(Y),
-          g = s.map(n.project);
-        return {
-          q: l,
-          e1: q,
-          e2: V,
-          at: (C, w, L) => [
-            r.x + g[0].x * C + g[1].x * w + g[2].x * L,
-            r.y + g[0].y * C + g[1].y * w + g[2].y * L,
-          ],
-          depth: r.depth,
-          rim(C) {
-            const w = z(C),
-              L = VA(C);
-            return this.at(q.x * w + V.x * L, q.y * w + V.y * L, q.z * w + V.z * L);
-          },
-        };
-      }
-      const HA = (n, Y) => {
-          (Y.forEach((s, t) => (t ? n.lineTo(s[0], s[1]) : n.moveTo(s[0], s[1]))), n.closePath());
-        },
-        LA = (n, Y, s, t, l) => {
-          const q = $A(t.x - Y.x, t.y - Y.y),
-            V = Math.atan2(t.y - Y.y, t.x - Y.x),
-            r = Math.acos(aq(-1, qq(1, (s - l) / aq(q, 0.001))));
-          if (q <= QA(s - l)) {
-            const [g, C] = s > l ? [Y, s] : [t, l];
-            (n.moveTo(g.x + C, g.y), n.arc(g.x, g.y, C, 0, JA));
-            return;
-          }
-          (n.arc(Y.x, Y.y, s, V + r, V - r + JA), n.arc(t.x, t.y, l, V - r, V + r), n.closePath());
-        },
-        tA = (n, Y, s = 28) =>
-          HA(
-            n,
-            Array.from({ length: s }, (t, l) => Y.rim((l / s) * JA)),
-          );
-      function Qq(n, Y, s, t, l, q, V = 24) {
-        t = Y.nrm(t);
-        const r = s.q,
-          g = Y.dot(t, r),
-          C = rA(1 - l * l),
-          w = Y.sub(r, Y.V(t.x * g, t.y * g, t.z * g)),
-          L = Y.len(w),
-          P = Y.nrm(w, QA(t.y) < 0.9 ? Y.nrm(Y.V(t.z, 0, -t.x)) : Y.V(1, 0, 0)),
-          EA = Y.cross(t, P),
-          Z = L < 1e-5 ? (g > 0 ? -2 : 2) : (-l * g) / (C * L);
-        if (Z >= 1 && g < l) return;
-        const IA = [],
-          zA = Z >= 1 ? 0 : Z <= -1 ? lA : Math.acos(Z),
-          rq = (nA) => {
-            const vA = C * z(nA),
-              WA = C * VA(nA);
-            return Y.V(
-              t.x * l + P.x * vA + EA.x * WA,
-              t.y * l + P.y * vA + EA.y * WA,
-              t.z * l + P.z * vA + EA.z * WA,
-            );
-          };
-        if (((n.fillStyle = q), n.beginPath(), !zA)) tA(n, s, 40);
-        else {
-          const nA = aq(6, Math.ceil((V * zA) / lA));
-          for (let vA = 0; vA <= nA; vA++) {
-            const WA = rq(zA * ((2 * vA) / nA - 1));
-            IA.push(s.at(WA.x, WA.y, WA.z));
-          }
-          if (zA < lA) {
-            const vA = rq(zA),
-              WA = Math.atan2(Y.dot(vA, s.e2), Y.dot(vA, s.e1)),
-              jq = Math.atan2(Y.dot(t, s.e2), Y.dot(t, s.e1)) - WA,
-              YA = Math.atan2(VA(jq), z(jq)),
-              vq = Math.ceil(QA(YA) * 6);
-            for (let hq = 1; hq < 2 * vq; hq++) IA.push(s.rim(WA + (YA * hq) / vq));
-          }
-          HA(n, IA);
-        }
-        n.fill();
-      }
-      const wA = (() => {
-        const n = (C) => {
-            const w = $A(...C);
-            return C.map((L) => L / w);
-          },
-          Y = (C, w) => C[0] * w[0] + C[1] * w[1] + C[2] * w[2],
-          t = [],
-          l = [
-            [n([0.3, -0.52, 0.85]), 0.86],
-            [n([-0.3, -0.52, 0.85]), 0.86],
-          ],
-          q = n([0, -0.55, 0.9]),
-          V = [1, 0, 0],
-          r = [0, q[2], -q[1]],
-          g = (C, w) => [0, 1, 2].map((L) => q[L] * z(w) + (V[L] * z(C) + r[L] * VA(C)) * VA(w));
-        for (let C = 0; C < 64; C++) {
-          let w = 1.6;
-          for (; w > 0.1 && !l.some(([L, P]) => Y(g((C / 64) * JA, w), L) > P);) w -= 0.005;
-          t.push(w);
-        }
-        for (let C = 0; C < 6; C++) {
-          const w = t.slice();
-          for (let L = 0; L < 64; L++) t[L] = (w[(L + 64 - 1) % 64] + 2 * w[L] + w[(L + 1) % 64]) / 4;
-        }
-        return t.map((C, w) => {
-          const L = g((w / 64) * JA, C);
-          return { x: L[0], y: L[1], z: L[2] };
-        });
-      })();
-      function Wq(n, Y, s, t) {
-        const l = wA,
-          q = l.length,
-          V = l.map((EA) => Y.dot(EA, s.q));
-        let r = 0;
-        for (; r < q && V[r] > 0;) r++;
-        if (r < q) {
-          let EA = 0;
-          for (; EA < q && V[(r + EA) % q] <= 0;) EA++;
-          if (EA === q) return;
-        }
-        const g = [],
-          C = (EA, Z) => {
-            const IA = V[EA] / (V[EA] - V[Z]),
-              zA = Y.lerpV(l[EA], l[Z], IA);
-            return Math.atan2(Y.dot(zA, s.e2), Y.dot(zA, s.e1));
-          };
-        let w = null,
-          L = null;
-        const P = (EA, Z) => {
-          let IA = (Z - EA) % JA;
-          (IA < 0 && (IA += JA), IA > lA * 1.5 && (IA -= JA));
-          const zA = Math.ceil(QA(IA) * 6);
-          for (let rq = 1; rq < zA; rq++) g.push(s.rim(EA + (IA * rq) / zA));
-        };
-        for (let EA = 0; EA < q; EA++) {
-          const Z = (r + EA) % q,
-            IA = (Z + 1) % q;
-          if ((V[Z] > 0 && g.push(s.at(l[Z].x, l[Z].y, l[Z].z)), V[Z] > 0 != V[IA] > 0)) {
-            const zA = C(Z, IA);
-            (V[IA] > 0 ? (w != null ? P(w, zA) : (L = zA)) : (w = zA), g.push(s.rim(zA)));
-          }
-        }
-        (w != null && L != null && P(w, L), (n.fillStyle = t), n.beginPath(), HA(n, g), n.fill());
-      }
-      const tV = (n, Y) => ({ x: n.x * Y, y: n.y * Y, z: n.z * Y }),
-        fq = { x: iq.cx, y: iq.cy, z: iq.cz, r: iq.cheek },
-        Oq = () => [[Object.assign({}, fq), Object.assign({}, fq, { x: -fq.x })]],
-        wV = (n) =>
-          0.62 + 0.38 * Math.sin((Math.min(1, n / 0.62) * lA) / 2) - 0.5 * Math.pow(jA((n - 0.62) / 0.38), 2);
-      function _q(n, Y, s, t) {
-        const l = [],
-          q = { x: n * iq.earX, y: iq.earY, z: iq.earZ },
-          V = iq.earLen / t,
-          r = iq.fold[n > 0 ? 0 : 1];
-        for (let g = 0; g <= t; g++) {
-          const C = g / t,
-            w = -(jA(Y.pitch, -0.6, 2.4) * Gq(0.8, 1.06, C) + (0.12 + s) * C * C),
-            L = -(iq.splay + jA(Y.splay, -0.7, 2.2) - 0.16 * C + r * Iq(0.3, 0.62, C)) * n,
-            P = wV(C);
-          (l.push({ x: q.x, y: q.y, z: q.z, a: w, b: L, hw: iq.earW * P, hh: 2.6 + 0.6 * P, th: iq.earT * P }),
-            (q.x += -Math.sin(L) * z(w) * V),
-            (q.y += z(L) * z(w) * V),
-            (q.z += VA(w) * V));
-        }
-        return l;
-      }
-      let iV = 0;
-      const Tq = (n, Y, s) => _q(n, Y, iV, s ? 12 : 7).reverse(),
-        gV = {
+      const gV = {
           T: [
             8,
             [
@@ -3957,163 +3425,6 @@ function createRig(__rig, motion) {
           n
         );
       }
-      const cA = (n, Y, s) =>
-        ["legBL", "legBR"].map((t) => {
-          const l = n[t];
-          return [
-            { p: s.add(l.foot, l.dir, -1), r: 4.4 },
-            { p: s.add(l.foot, l.dir, 7), r: 3.9 },
-          ];
-        });
-      function lq(n, Y, s, t, l) {
-        const q = s.headAxes,
-          V = [q.x, q.y, q.z].map(Y.project),
-          r = Y.project(Y.hp(s, 0, t.y * l, t.z * l)),
-          g = V[0].x * t.x * l,
-          C = V[0].y * t.x * l,
-          w = [];
-        for (let L = 0; L < 40; L++) {
-          const P = (L / 40) * JA,
-            EA = z(P),
-            Z = VA(P),
-            IA = V.map((WA, jq) => (WA.x * EA + WA.y * Z) * t.r[jq] * l),
-            zA = $A(...IA) || 1,
-            rq = g * EA + C * Z > 0 ? 1 : -1;
-          let nA = r.x + rq * g,
-            vA = r.y + rq * C;
-          (V.forEach((WA, jq) => {
-            ((nA += (WA.x * t.r[jq] * l * IA[jq]) / zA), (vA += (WA.y * t.r[jq] * l * IA[jq]) / zA));
-          }),
-            w.push([nA, vA]));
-        }
-        (w.reduce((L, P, EA) => {
-          const Z = w[(EA + 1) % w.length];
-          return L + P[0] * Z[1] - Z[0] * P[1];
-        }, 0) < 0 && w.reverse(),
-          HA(n, w));
-      }
-      function _A(n, Y, s, t, { hi: l, coat: q }) {
-        const { V, project: r, smooth: g } = t,
-          C = Y.headAxes,
-          w = t.DIM.skull,
-          L = r(Y.head).depth,
-          P = t.up(Y),
-          EA = t.nrm(t.sub(Y.chest, Y.pelvis), V(0, 1, 0)),
-          Z = t.back(Y),
-          IA = t.cross(Z, EA),
-          zA = t.len(t.sub(Y.chest, Y.pelvis)) / 2,
-          rq = 17.5,
-          nA = cq(t, t.lerpV(Y.pelvis, Y.chest, 0.55), [tV(IA, rq), tV(Z, rq), tV(EA, zA + rq)]),
-          vA = 1 - g(s.rab.tip, 0.75, 1.15),
-          WA = vA * aq(g(P, 0.5, 0.9), g(t.dot(nA.q, V(0, -1, 0.35)), 0.3, 0.6));
-        WA > 0 && Qq(n, t, nA, V(0, -1, 0.35), Gq(1, 0.5, WA), q.light);
-        const jq = ["legFL", "legFR", "legBL", "legBR"].map((hq) => {
-          const oq = Y[hq],
-            XA = r(oq._front ? t.lerpV(oq.hip, Y.chest, 0.22) : oq.knee),
-            Sq = r(oq.paw),
-            FA = r(oq.foot),
-            pA = oq._front ? aq(g(oq.paw.y - s.root.y, 12, 24), 1 - g(P, 0.35, 0.55)) : 1,
-            mq = vA * pA * g(FA.depth - nA.depth, -16, -8);
-          return {
-            over: mq,
-            top: qq(mq, g(FA.depth - L, 6, 12)),
-            draw(qV) {
-              qV <= 0 ||
-                ((n.fillStyle = q.fur),
-                n.beginPath(),
-                oq._front ? LA(n, XA, 5.2 * qV, Sq, 4.8 * qV) : LA(n, XA, 9.5 * qV, Sq, 5 * qV),
-                n.fill(),
-                n.beginPath(),
-                LA(n, Sq, 4.8 * qV, FA, 5 * qV),
-                n.fill());
-            },
-          };
-        });
-        for (const hq of jq) hq.draw(hq.over);
-        const YA = g(L - nA.depth, -8, 0);
-        if (YA > 0) {
-          const hq = cq(t, Y.head, [tV(C.x, w[0] * 1.08), tV(C.y, w[1] * 1.06), tV(C.z, w[2] * 1.05)]);
-          (n.save(),
-            n.beginPath(),
-            t.lump(n, Y, 0, 0, 0, w[0] * YA, w[1] * YA, w[2] * YA),
-            lq(n, t, Y, fq, YA),
-            (n.fillStyle = q.fur),
-            n.fill(),
-            n.clip(),
-            Wq(n, t, hq, q.light),
-            n.restore());
-        }
-        const vq = [1, -1]
-          .map((hq) => {
-            const oq = hq > 0 ? s.earL : s.earR,
-              XA = _q(hq, oq, s.rab.tip, 12),
-              Sq = [],
-              FA = [];
-            let pA = 0;
-            return (
-              XA.forEach((mq, qV) => {
-                const uq = z(mq.a),
-                  yV = VA(mq.a),
-                  j = z(mq.b),
-                  xA = VA(mq.b),
-                  eA = t.hp(Y, mq.x, mq.y, mq.z),
-                  yA = (Nq, Zq, Aq) =>
-                    V(
-                      C.x.x * Nq + C.y.x * Zq + C.z.x * Aq,
-                      C.x.y * Nq + C.y.y * Zq + C.z.y * Aq,
-                      C.x.z * Nq + C.y.z * Zq + C.z.z * Aq,
-                    ),
-                  tq = yA(j, xA, 0),
-                  mA = yA(xA * yV, -j * yV, uq),
-                  bA = 0.5 * hq,
-                  Xq = t.nrm(t.add(tV(mA, z(bA)), tq, VA(bA))),
-                  zq = Xq.y * t.SE + Xq.z * t.CE;
-                if ((FA.push([r(eA), mq.hw * iq.head]), qV > 1 && qV < 12)) {
-                  const Nq = Math.sin(lA * jA((qV - 1) / 11.4)) ** 0.7 * 0.56 * g(zq, 0.02, 0.4);
-                  pA = aq(pA, Nq);
-                  const Zq = t.add(t.add(eA, mA, mq.th * z(bA)), tq, mq.hw * VA(bA) * 0.7),
-                    Aq = tV(tq, z(bA)),
-                    dq = tV(mA, -VA(bA)),
-                    Lq = t.add(Aq, dq);
-                  Sq.push([r(t.add(Zq, Lq, mq.hw * Nq)), r(t.add(Zq, Lq, -mq.hw * Nq))]);
-                }
-              }),
-              { depth: FA[8][0].depth, P: Sq, F: FA, face: pA }
-            );
-          })
-          .sort((hq, oq) => hq.depth - oq.depth);
-        vq.forEach((hq, oq) => {
-          if (oq && vq[0].face >= 0.05) {
-            const FA = (pA) => hq.F[pA][1] * g(hq.F[pA][0].depth - L, -12, -4);
-            n.fillStyle = q.fur;
-            for (let pA = 3; pA < 12; pA++)
-              FA(pA) > 0 &&
-                FA(pA + 1) > 0 &&
-                (n.beginPath(), LA(n, hq.F[pA][0], FA(pA), hq.F[pA + 1][0], FA(pA + 1)), n.fill());
-          }
-          if (hq.face < 0.05) return;
-          const XA = hq.P.map((FA) => FA[0]).concat(hq.P.map((FA) => FA[1]).reverse()),
-            Sq = XA.length;
-          ((n.fillStyle = q.pink),
-            n.beginPath(),
-            n.moveTo((XA[Sq - 1].x + XA[0].x) / 2, (XA[Sq - 1].y + XA[0].y) / 2),
-            XA.forEach((FA, pA) => {
-              const mq = XA[(pA + 1) % Sq];
-              n.quadraticCurveTo(FA.x, FA.y, (FA.x + mq.x) / 2, (FA.y + mq.y) / 2);
-            }),
-            n.closePath(),
-            n.fill());
-        });
-        for (const hq of jq) hq.draw(hq.top);
-        {
-          const hq = Y.tail[Y.tail.length - 1],
-            oq = r(hq),
-            XA =
-              g(oq.depth + 11 - t.depthAt(oq.x, oq.y, 1 << t.TAIL), 0, 5) *
-              g(oq.depth - r(Y.pelvis).depth, -17.5, -14);
-          XA > 0 && ((n.fillStyle = q.light), n.beginPath(), n.arc(oq.x, oq.y, 5 * XA, 0, JA), n.fill());
-        }
-      }
       aV.addAnimal("rabbit", {
         kind: "rabbit",
         bubble: 18,
@@ -4175,11 +3486,8 @@ function createRig(__rig, motion) {
         earLoose: !0,
         word: "THUMP",
         mouth: !1,
-        skull: (n) => ((iV = n.rab ? n.rab.tip : 0), Oq()),
-        ears: Tq,
-        lumps: cA,
+        smallPet: 2,
         pose: uV,
-        paint: _A,
       });
       const ZA = OA.sin,
         oA = OA.cos,

@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "canvas.h"
 #include "motion_bridge.h"
+#include "yarn.h"
 #include "rig.h"
 #include "eui/audio.h"
 #include <algorithm>
@@ -102,6 +103,7 @@ struct Rig {
     double result[catalog + 2*clips]{};
     std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime{JS_NewRuntime(),JS_FreeRuntime};
     std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context{nullptr,JS_FreeContext};
+    Yarn yarn;
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<MotionBridge> motion;
     JSValue dispatch=JS_UNDEFINED;
@@ -129,8 +131,8 @@ struct Rig {
         context.reset(JS_NewContext(runtime.get()));
         auto* ctx=context.get();
         if(!ctx) throw std::bad_alloc();
-        canvas=std::make_unique<Canvas>(ctx);
-        motion=std::make_unique<MotionBridge>(ctx);
+        canvas=std::make_unique<Canvas>(ctx,yarn);
+        motion=std::make_unique<MotionBridge>(ctx,yarn);
         auto factory=JS_Eval(ctx,reinterpret_cast<const char*>(catRig),sizeof(catRig)-1,
                              "CatCursor",JS_EVAL_TYPE_GLOBAL);
         check(factory);

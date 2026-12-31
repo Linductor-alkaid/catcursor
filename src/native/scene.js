@@ -3,15 +3,14 @@
 // A separate closure per Engine keeps controls, contacts and clocks isolated.
 (function (buffer, canvas, motion) {
   "use strict";
-  const { CatRig, CatClips, CatController } = createRig(canvas, motion);
+  const { elevation, CatClips, CatController } = createRig(motion);
   const out = new Float64Array(buffer);
   const B = 2 * Math.PI,
-    VA = Math.sin(CatRig.ELEVATION),
-    z = Math.cos(CatRig.ELEVATION);
+    z = Math.cos(elevation);
   const rA = -Math.PI / 4,
     aq = (x, a, b) => Math.max(a, Math.min(b, x));
-  const coats = Object.keys(CatRig.COATS),
-    animations = Object.keys(CatClips.clips);
+  let coat = 0;
+  const animations = Object.keys(CatClips.clips);
   const actions = ["move", "left", "right", "both", "drag", "load", "scroll", "meow", "gentle", "hard", "rest"];
   let now = 0,
     dpi = 1,
@@ -27,7 +26,7 @@
     out[47 + 2 * i] = clip.frames;
     out[48 + 2 * i] = clip.duration;
   });
-  const tV = () => size * (Math.min(fA, height) < 560 ? 1.3 : 1.16) * (CatRig.ANIMALS[CatRig.animal].scale || 1);
+  const tV = () => size * (Math.min(fA, height) < 560 ? 1.3 : 1.16) * (CatClips.animal === "pug" ? 0.95 : CatClips.animal === "hamster" ? 0.94 : 1);
   const toySize = () => size * (Math.min(fA, height) < 560 ? 1.2 : 1.15);
   let cA,
     SA = null,
@@ -174,25 +173,12 @@
       motion.ballRelease(0);
     } else if (clicked) cA.press("left", gesture.x, gesture.y, now);
   }
-  const drawImpact = function (A) {
-    const e = A.t / 0.5,
-      a = 1 - Math.pow(1 - e, 3),
-      c = A.s * (8 + 34 * a);
-    (canvas.beginPath(),
-      canvas.ellipse(A.x, A.y, c, c * VA),
-      (canvas.fillStyle = `rgba(0,0,0,${0.07 * (1 - e)})`),
-      canvas.fill(),
-      (canvas.lineWidth = 2.5 * (1 - e) + 0.5),
-      (canvas.strokeStyle = `rgba(246,246,243,${1 - e})`),
-      canvas.stroke());
-  };
-
   function sound(name) {
     if (name) nextSound = name;
   }
   let nextSound = "";
   function voice() {
-    return voices[CatRig.animal] || voices.cat;
+    return voices[CatClips.animal] || voices.cat;
   }
   function reset(x, y) {
     SA = { x, y };
@@ -205,7 +191,7 @@
     GA = [];
     cA.on("hit", ({ side: A, x: e, y: a }) => {
       const c = tV(),
-      p = ZA ? ZA.pose.root.yaw : rA;
+      p = ZA ? ZA.yaw : rA;
       GA.push({ x: e, y: a, t: 0, s: A === "both" ? c * 1.4 : c });
       if (yarn) motion.ballHit(e, a, c, p, A === "both" ? 0 : A === "left" ? -1 : 1);
     });
@@ -278,7 +264,7 @@
       Sq && advanceDemo(c, A);
       const held = YA?.on ? (YA.t += A) : -1;
       const aiming = held < 0 && SA && !Sq && motion.ballNear(SA.x, SA.y, 1);
-      motion.ballStep(A, c.x, c.y, c.scale, c.pose.root.yaw, +!!c.grip,
+      motion.ballStep(A, c.x, c.y, c.scale, c.yaw, +!!c.grip,
         c.grip?.x ?? 0, c.grip?.y ?? 0, c.grip?.g ?? 0, held,
         held < 0 ? 0 : c.hotspot.x, held < 0 ? 0 : c.hotspot.y, +!!aiming);
     }
@@ -290,7 +276,7 @@
       out[0] = ZA.x * dpi;
       out[1] = ZA.y * dpi;
       out[2] = ZA.scale * dpi;
-      out[3] = ZA.pose.root.yaw;
+      out[3] = ZA.yaw;
       out[4] = animations.indexOf(ZA.state);
       out[11] = ZA.grip?.g || 0;
     }
@@ -311,9 +297,9 @@
         height = b / dpi;
         if (!e && yarn && cA) drop();
         yarn = !!e;
-        if (CatRig.coat !== coats[f]) {
-          CatRig.coat = coats[f];
-          CatClips.animal = CatRig.animal;
+        if (coat !== f) {
+          coat = f;
+          CatClips.animal = canvas.animal(coat);
           repeat = null;
         }
         if (cA) layout(false);
@@ -359,10 +345,9 @@
       }
       case 12:
         if (!ZA) return;
-        canvas.scale(dpi, dpi);
-        canvas.translate(a / dpi - ZA.x, b / dpi - ZA.y);
-        for (const impact of GA) drawImpact(impact);
-        CatRig.drawPose(ZA.pose, { x: ZA.x, y: ZA.y, scale: ZA.scale, view: [0, 0, fA, height] }, dpi);
+        canvas.view(dpi, a / dpi - ZA.x, b / dpi - ZA.y);
+        for (const hit of GA) canvas.impact(hit.x, hit.y, hit.s, hit.t);
+        canvas.pet(null, coat, ZA.x, ZA.y, ZA.scale, dpi, fA, height, 0);
         return;
       case 14: {
         // Discrete viewing angles only apply to the frame inspector.
@@ -371,27 +356,13 @@
         const phase = c / (clip.loop ? clip.frames : clip.frames - 1);
         const pose = clip.pose(phase, yaw);
         pose.root.yaw += yaw;
-        CatRig.drawPose(pose, { x: e / 2, y: e * 0.75, scale: e / 192, debug: !!d, view: [0, 0, e, e] }, 1);
+        canvas.pet(pose, coat, e / 2, e * 0.75, e / 192, 1, e, e, d);
         return;
       }
       case 13: {
         const p = centerOfBall();
-        canvas.scale(dpi, dpi);
-        canvas.translate(a / dpi - p.x, b / dpi - p.y);
-        canvas.yarn();
-        if (c > 0) {
-          const phase = ((1.4 - c) / 0.7) % 1;
-          const r = motion.ballSize() + 9 + 32 * phase;
-          canvas.globalAlpha = 1 - phase;
-          canvas.beginPath();
-          canvas.arc(p.x, p.y, r, 0, B);
-          canvas.lineWidth = 5;
-          canvas.strokeStyle = "#ffffff";
-          canvas.stroke();
-          canvas.lineWidth = 2.5;
-          canvas.strokeStyle = "#e39d12";
-          canvas.stroke();
-        }
+        canvas.view(dpi, a / dpi - p.x, b / dpi - p.y);
+        canvas.yarn(c);
         return;
       }
     }

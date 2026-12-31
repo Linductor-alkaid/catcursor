@@ -231,11 +231,13 @@ Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor`
 
 [motion.cpp](src/native/motion.cpp) 用 70 个姿态通道计算关键帧插值、双爪混合、动作过渡、待机呼吸与眨眼、身体惯性和视线跟随。指针追随、转向、冲刺与后退避让也在这里按最长 6 ms 的子步计算。[gait.cpp](src/native/gait.cpp) 生成各物种的走跑姿态，处理步态切换、步幅、腾空、四爪贴地、补步和拍爪或拖拽时的落点修正。每种足迹用 72 个相位样本计算步幅中点和腾空区间，切步时从中选取 24 组足端坐标匹配当前落点，无需重新生成完整姿态。
 
-[pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。骨骼、阴影、条纹和面部绘制共用一份原生姿态快照，不再由脚本逐字段打包。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[dog.cpp](src/native/dog.cpp) 计算三种犬的体型、垂耳、下颌与舌头。轮廓采样与 [markings.cpp](src/native/markings.cpp) 的分层绘制共用同一组耳朵和口鼻剖面，后者还处理犬类色块、眉斑和遮挡。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 在快照上调整仓鼠和兔子的体型、抬爪、眨眼和尾部姿态，计算耳朵、脸颊与鼻子的动作，处理斑块、遮挡和分层绘制。
+[pose.cpp](src/native/pose.cpp) 和 [samples.cpp](src/native/samples.cpp) 负责骨骼解算、四肢与尾巴贴地、几何采样和投影。[face.cpp](src/native/face.cpp) 绘制眼睛、猫和仓鼠的嘴部、仓鼠和兔子的鼻子及加载标记。[dog.cpp](src/native/dog.cpp) 计算三种犬的体型、垂耳、下颌与舌头。轮廓采样与 [markings.cpp](src/native/markings.cpp) 的分层绘制共用同一组耳朵和口鼻剖面，后者还处理犬类色块、眉斑和遮挡。[stripes.cpp](src/native/stripes.cpp) 绘制橘猫条纹。[small_pet.cpp](src/native/small_pet.cpp) 在快照上调整仓鼠和兔子的体型、抬爪、眨眼和尾部姿态，计算耳朵、脸颊与鼻子的动作，处理斑块、遮挡和分层绘制。
+
+实时更新把最终姿态留在 C++，走跑和猫的待机在没有叠加动作时不再经 JS 读写 70 个通道。图鉴独立采样，不覆盖实时快照。[layers.cpp](src/native/layers.cpp) 按角色选择体型、配色和绘制顺序，毛色填充与斑纹裁剪共用轮廓。[effects.cpp](src/native/effects.cpp) 和 [bubble.cpp](src/native/bubble.cpp) 直接读取骨骼和姿态，绘制星星、爱心、呼噜、击爪、睡眠标记、叫声气泡和骨骼预览，不再把关节坐标传回 JS。
 
 [yarn_physics.cpp](src/native/yarn_physics.cpp) 计算毛线球的碰撞、抓取跟随、滚动、反弹和 15 个绳点的位置。每个场景独立保存球和绳子的状态，[yarn.cpp](src/native/yarn.cpp) 绘制时直接读取这份状态。
 
-引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留其余动作定义和物种变体、控制器状态切换、图层调度和特效，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示和音效事件。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
+引擎仍静态链接 QuickJS-NG 0.19.0。[rig.js](src/native/rig.js) 保留其余动作定义和物种变体、控制器状态切换，通过 [motion_bridge.cpp](src/native/motion_bridge.cpp) 注册关键帧、调用原生动作计算。[scene.js](src/native/scene.js) 负责输入、抓取手势、互动演示、音效事件和场景调度。两个脚本由 CMake 嵌入引擎，不加载网页、文件系统或网络模块。
 
 Windows（含 UIAccess）、Linux 和 Studio 的宠物、毛线球、骨骼预览都由同一个 C++ 引擎通过 PlutoVG 直接绘制到像素缓冲区，没有浏览器渲染后备路径。动作图鉴从同一套动作数据读取帧数和时长。[assets](assets/) 只保留界面图标和 43 个音效，字体随 EUI-NEO 构建一起复制。
 
@@ -286,15 +288,21 @@ git worktree add --detach .cache/animation/reference f1c873c
 (cd .cache/animation/reference && ./build.sh)
 ./build.sh
 cmake --build .cache/native-linux --target cat_replay
-python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery --pursuit --gait
+python3 tests/compare-animation.py .cache/animation/reference/dist dist --all-clips --large-gallery --pursuit --gait --effects
 ```
 
 - 同一回放程序分别加载两版库，向 7 个角色输入固定时间步、指针轨迹、拖拽、点击和 11 种互动，覆盖 100%、150%、200% 屏幕缩放。每个角色另有 320 帧连续操作，覆盖拍爪连击、滚轮、加载、拖放、休息与唤醒。逐帧比较位置、动作状态、毛线轨迹、图层边界和完整 BGRA 字节，任一差异即失败。
-- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。`--gait` 另加 1,568 帧，检查慢行、冲刺、急停和拍爪期间切换角色与缩放，全程不重置控制器。四个选项同时启用共对照 34,188 帧，不改变性能测试的工作量。
+- 图鉴默认每个动作、方向抽一帧（总计 5,852 帧）；`--all-clips` 覆盖 16 个动作 × 8 个方向的每一帧（总计 29,932 帧），按动作和方向交替开关骨骼视图。加上 `--large-gallery` 会另起场景，在 640 × 640 的高精度路径抽查 896 帧。`--pursuit` 另加 1,792 帧，以 4–80 ms 变化的时间步检查指针绕圈、折返、跨屏跳变与急停。`--gait` 另加 1,568 帧，检查慢行、冲刺、急停和拍爪期间切换角色与缩放，全程不重置控制器。`--effects` 另加 756 帧，检查毛线球召回闪光、加载、音量变化触发的叫声、角色切换和穿插绘制的骨骼预览。五个选项同时启用共对照 34,944 帧，不改变性能测试的工作量。
 - 对照通过后，固定在同一逻辑 CPU 上，两版进程在每批开始前同步，依次运行同一小段操作（4 帧移动、6 帧互动或 320 帧仅更新），按角色和轮次交换先后顺序，通信不计时。每轮普通 742 帧、高精度 140 帧，整帧耗时包含输入处理、动画更新及宠物与毛线球绘制。不计初始化、预热、像素对照、图鉴和系统合成。另将连续操作重复 3 次（每轮 6,720 帧），只计输入与 `Engine::tick`，不调用绘制，不计入整帧合计。
 - 默认 5 轮，普通、高精度、整帧合计和仅更新四项都须每帧平均耗时的轮间中位数下降且过半轮次更快，否则返回非零。可用 `--cpu` 指定核心、`--rounds` 增加轮次。分阶段迁移时，先备份上阶段通过验收的库并将其作为第一个参数，再单独与迁移前基线比较。
 
-直接与 `f1c873c` 比较测得的是整版收益，包含光栅优化。要单独评估去 JS 的收益，另建对照库：保留基线的两个脚本及绑定，只同步 PlutoVG 的 `PVG_FT_MINIMUM_POOL_SIZE=65536`、[shadow.cpp](src/native/shadow.cpp) 的阴影片段排序、[field.cpp](src/native/field.cpp) 的距离场筛选、[rim.cpp](src/native/rim.cpp) 的轮廓扫描，以及 [geometry.h](src/native/geometry.h) 中对应的 `ShadowPiece` 和 `EdgeSpan` 缓冲区（旧版的 `xy` 数组名为 `$q`），再将对照库目录作为脚本的第一个参数。
+直接与 `f1c873c` 比较测得的是整版收益，包含光栅优化。要单独评估动画迁移收益，可以用 [prepare-animation-control.py](tests/prepare-animation-control.py) 从该提交导出一份对照源码。它保留 JS 动作、骨骼和分层绘制，只同步 PlutoVG 内存池、阴影排序、距离场、轮廓扫描及填充与裁剪复用。目标目录必须不存在，仓库中须有基线提交。
+
+```bash
+python3 tests/prepare-animation-control.py .cache/animation/js-control
+(cd .cache/animation/js-control && ./build.sh)
+python3 tests/compare-animation.py .cache/animation/js-control/dist dist --pursuit --gait --effects --rounds 7
+```
 
 ## 原作、来源与许可
 

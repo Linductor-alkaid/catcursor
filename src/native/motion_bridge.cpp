@@ -55,8 +55,8 @@ enum Op { GaitPose, LivePose, AdvanceGait, StopGait, ShiftFeet, Rest, Clone, Idl
 struct Method { const char* name; Op op; int arity; };
 constexpr Method methods[]={
     {"rest",Rest,0}, {"clone",Clone,1}, {"setIdle",SetIdle,1}, {"idle",Idle,1}, {"mirror",Mirror,1},
-    {"compile",Compile,2}, {"sample",Sample,2}, {"reset",Reset,2}, {"start",Start,1},
-    {"takeYaw",TakeYaw,0}, {"pursue",Pursue,20}, {"update",Update,20}, {"stretch",Stretch,3}, {"strike",Strike,6},
+    {"compile",Compile,2}, {"sample",Sample,2}, {"reset",Reset,4}, {"start",Start,1},
+    {"takeYaw",TakeYaw,0}, {"pursue",Pursue,20}, {"update",Update,24}, {"stretch",Stretch,3}, {"strike",Strike,6},
     {"gaitPose",GaitPose,3}, {"livePose",LivePose,1}, {"advanceGait",AdvanceGait,15},
     {"stopGait",StopGait,1}, {"shiftFeet",ShiftFeet,2},
     {"ballReset",BallReset,0}, {"ballLayout",BallLayout,4}, {"ballX",BallX,0}, {"ballY",BallY,0},
@@ -69,7 +69,8 @@ struct MotionBridge::State {
     Yarn& yarn;
     JSContext* ctx;
     JSAtom names[groupCount]{},fields[Count]{};
-    Frame rest{},idlePose{};
+    Frame rest{},idlePose{},live{};
+    Effects effects;
     Mixer mixer;
     Pursuit pursuit;
     Gait gait;
@@ -243,6 +244,32 @@ struct MotionBridge::State {
                 std::memcpy(out,result,sizeof result);
                 return JS_UNDEFINED;
             }
+            case Update: {
+                const auto& m=gait.movement;
+                const Follow follow{m.vx,m.vz,m.turn,m.yaw,num(2),num(3),num(4),num(5),m.reduced,num(6)!=0};
+                const double mask=num(8);
+                if(mask<0 || mask>3 || mask!=std::floor(mask)) throw std::invalid_argument("Invalid paw mask");
+                const Gait::Contact contact{num(7)!=0,int(mask),num(9),num(10),num(11),num(12),num(13),
+                                            num(14),num(15),num(16),num(17)};
+                const double dt=num(1),wake=num(18);
+                auto out=gaitBuffer(19);
+                Frame p;
+                if(!JS_IsNull(args[0])) p=self.read(args[0]);
+                else if(gait.mode==Gait::Idle || (m.reduced && gait.slip>0)) {
+                    p=self.idlePose;
+                    idle(p,m.reduced?0:gait.idleTime-std::floor(gait.idleTime));
+                } else {
+                    p=self.rest;
+                    gait.sampleLive(p,kind(20));
+                }
+                mixer.update(p,dt,follow);
+                const auto grip=gait.place(p,dt,follow,contact,wake);
+                const double result[]={grip.x,grip.z};
+                std::memcpy(out+4*sizeof(double),result,sizeof result);
+                self.effects.tick(p,dt,num(21)!=0,num(22)!=0,num(23)!=0);
+                self.live=p;
+                return JS_NewFloat64(ctx,p[Yaw]);
+            }
             case Start: mixer.start(num(0)); return JS_UNDEFINED;
             case TakeYaw: return JS_NewFloat64(ctx,mixer.takeYaw());
             }
@@ -253,22 +280,8 @@ struct MotionBridge::State {
             case Mirror: mirror(p); return self.write(p);
             case Reset:
                 self.pursuit={}; gait={}; gait.rabbitStart=kind(1)==Gait::Rabbit;
+                self.live=p; self.effects={num(2),num(3)};
                 mixer={}; mixer.previous=mixer.current=p; return JS_UNDEFINED;
-            case Update: {
-                const auto& m=gait.movement;
-                const Follow follow{m.vx,m.vz,m.turn,m.yaw,num(2),num(3),num(4),num(5),m.reduced,num(6)!=0};
-                const double mask=num(8);
-                if(mask<0 || mask>3 || mask!=std::floor(mask)) throw std::invalid_argument("Invalid paw mask");
-                const Gait::Contact contact{num(7)!=0,int(mask),num(9),num(10),num(11),num(12),num(13),
-                                            num(14),num(15),num(16),num(17)};
-                const double dt=num(1),wake=num(18);
-                auto out=gaitBuffer(19);
-                mixer.update(p,dt,follow);
-                const auto grip=gait.place(p,dt,follow,contact,wake);
-                const double result[]={grip.x,grip.z};
-                std::memcpy(out+4*sizeof(double),result,sizeof result);
-                break;
-            }
             case Stretch: stretch(p,self.read(args[1]),num(2)); break;
             case Strike: {
                 double mask=num(3);
@@ -287,7 +300,8 @@ MotionBridge::~MotionBridge()=default;
 motion::Frame MotionBridge::readPose(JSContext* ctx,JSValueConst pose) {
     auto* state=static_cast<State*>(JS_GetContextOpaque(ctx));
     if(!state) throw std::runtime_error("No animation state");
-    return state->read(pose);
+    // Gallery poses never overwrite the last live tick, even across repeated draws.
+    return JS_IsNull(pose)?state->live:state->read(pose);
 }
 JSValue MotionBridge::object() const { return state->obj; }
 } // namespace cat

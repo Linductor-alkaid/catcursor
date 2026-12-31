@@ -8,22 +8,6 @@
 namespace cat {
 using namespace rigMath;
 namespace {
-struct Input {
-    const double* data;
-    size_t remaining;
-    double read() {
-        if(!remaining || !std::isfinite(*data)) throw std::runtime_error("Invalid pose data");
-        --remaining;
-        return *data++;
-    }
-    Vec3 vec() { return {read(),read(),read()}; }
-    Range range() { return {read(),read()}; }
-    int kind(int last) {
-        double n=read();
-        if(n<0 || n>last || n!=std::floor(n)) throw std::runtime_error("Invalid species");
-        return int(n);
-    }
-};
 struct Matrix {
     double xx,xy,xz,yy,yz,zz;
     Matrix scale(double k) const { return {xx*k,xy*k,xz*k,yy*k,yz*k,zz*k}; }
@@ -45,7 +29,7 @@ Geometry::Geometry() {
 
 // The solver and all paint passes use a single snapshot of the animation
 // channels. Species adjustments must not leak back into the live controller.
-void Geometry::solve(const double* shape,double* data,bool debug) {
+void Geometry::solve(SmallPet::Kind species,Dog::Breed breed) {
     using namespace motion;
     auto& p=pose;
     auto vec=[&](int i) { return Vec3{frame[i],frame[i+1],frame[i+2]}; };
@@ -57,38 +41,23 @@ void Geometry::solve(const double* shape,double* data,bool debug) {
     for(int i=0;i<4;++i) p.paws[i]={vec(FL+4*i),frame[FL+4*i+3]};
     p.tail={frame[Lift],frame[Side],frame[CurlUp],frame[CurlSide],frame[Wave],frame[TailPhase],frame[Ground]};
     p.ears[0]={frame[LeftPitch],frame[LeftSplay]}; p.ears[1]={frame[RightPitch],frame[RightSplay]};
-    Input in{shape,anatomySize};
-    anatomy={in.vec(),in.vec(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),in.read(),
-             in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),in.range(),
-             in.read(),in.read(),in.read()!=0};
-    auto species=SmallPet::Kind(in.kind(SmallPet::Rabbit));
-    auto breed=Dog::Breed(in.kind(Dog::Dachshund));
     pet.prepare(species,p,frame[Open],frame[Spinner],frame[SpinPhase]);
     dog.prepare(breed,p,anatomy,frame[Mouth],frame[Meow]);
     auto& sk=skeleton;
     sk.solve(p,anatomy);
-    static_assert(landmarkSize>=28+9+4*12+(Skeleton::segments+1)*3);
-    auto put=[&](Vec3 v){ *data++=v.x; *data++=v.y; *data++=v.z; };
-    put(sk.pelvis); put(sk.chest); put(sk.head); put(sk.rotation.apply({0,0,1})); *data++=sk.headAxes.z.x;
-    put(sk.legs[0].foot); put(sk.legs[1].foot);
-    if(pet.kind!=SmallPet::Other) {
-        for(int ear=0;ear<2;++ear) {
-            put(sk.headAxes.transform(pet.tips[ear],sk.head));
-            put(sk.headAxes.transform(pet.coarse[ear][pet.count(false)-1].center,sk.head));
+    for(int i=0;i<2;++i) {
+        Vec3 tip,base;
+        if(species!=SmallPet::Other) {
+            tip=pet.tips[i];
+            base=pet.coarse[i][pet.count(false)-1].center;
+        } else if(breed!=Dog::Other) {
+            tip=dog.ears[i].sections[0].center;
+            base=dog.ears[i].sections[dog.count-1].center;
+        } else {
+            tip=catEar(i?-1:1,p.ears[i],0).center;
+            base=catEar(i?-1:1,p.ears[i],25).center;
         }
-    } else if(dog.breed!=Dog::Other) {
-        for(const auto& ear:dog.ears) {
-            put(sk.headAxes.transform(ear.sections[0].center,sk.head));
-            put(sk.headAxes.transform(ear.sections[dog.count-1].center,sk.head));
-        }
-    } else for(int ear=0;ear<2;++ear) for(double height:{0.,25.}) {
-        auto section=catEar(ear?-1:1,p.ears[ear],height);
-        put(sk.headAxes.transform(section.center,sk.head));
-    }
-    if(debug) {
-        put(sk.spine); put(sk.neck);
-        for(auto& leg:sk.legs) { put(leg.hip); put(leg.knee); put(leg.paw); put(leg.toe); }
-        for(auto v:sk.tail) put(v);
+        ears[i]={sk.headAxes.transform(tip,sk.head),sk.headAxes.transform(base,sk.head)};
     }
 }
 

@@ -8,6 +8,26 @@
 using namespace cat::motion;
 #define CHECK(expr) do { if(!(expr)) throw std::runtime_error(#expr); } while(false)
 
+static void effects() {
+    Effects fx{.875,4};
+    Frame p{};
+    p[FxPhase]=.99; p[EyePhase]=.4;
+    fx.tick(p,.05,true,true,true);
+    CHECK(p[FxPhase]==.99 && p[EyePhase]==.4);
+    CHECK(p[Spinner]>0 && p[Spinner]<1 && std::abs(p[SpinPhase]-.075)<1e-12);
+    p={};
+    fx.tick(p,.05,false,false,true);
+    CHECK(std::abs(p[FxPhase]-.0075)<1e-12 && p[EyePhase]==.4);
+    for(int i=0;i<5;++i) fx.tick(p,.05,false,false,true);
+    CHECK(p[Spinner]==1);
+    fx.tick(p,.05,false,false,false);
+    CHECK(p[Spinner]>0 && p[Spinner]<1);
+    for(int i=0;i<8;++i) fx.tick(p,.05,false,false,false);
+    CHECK(!p[Spinner] && p[SpinPhase]==.875);
+    fx.tick(p,.05,false,false,true);
+    CHECK(std::abs(p[SpinPhase]-.075)<1e-12);
+}
+
 static void curves() {
     Frame a{},b{},c{};
     b[HeadY]=b[Lift]=1;
@@ -244,6 +264,7 @@ static void gait() {
 }
 
 int main() {
+    effects();
     curves();
     symmetry();
     interruptions();

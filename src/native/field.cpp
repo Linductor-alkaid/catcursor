@@ -157,9 +157,10 @@ void Geometry::field(int step, double rootY, double up, double pelvisY, double r
         if (used[leg]) Xq(j[leg], passes(1.1), Zq(leg));
     for (int i = 0; i < count; ++i) {
         const double body = j[zA][i], head = j[nA][i];
-        double value = blend(body, head, 4.);
-        for (int leg = 1; leg <= 4; ++leg)
-            value = std::min(value, blend(body, j[leg][i], melt));
+        // Smooth minimum is monotone in either argument. All four legs
+        // share the same melt radius, so only the nearest needs blending.
+        const double leg = std::min(std::min(j[1][i], j[2][i]), std::min(j[3][i], j[4][i]));
+        const double value = std::min(blend(body, head, 4.), blend(body, leg, melt));
         xA[i] = float(std::min(value, blend(head, std::min(j[vA][i], j[WA][i]), earMelt)));
     }
     const GridBox all{0, 0, FA-1, pA-1};

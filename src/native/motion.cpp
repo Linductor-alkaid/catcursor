@@ -18,6 +18,19 @@ Fade decay(double duration,double elapsed) {
 }
 } // namespace
 
+void Effects::tick(Frame& p,double dt,bool clipPhase,bool dizzy,bool loading) {
+    auto fraction=[](double v) { return v-std::floor(v); };
+    if(clipPhase) phase=p[FxPhase];
+    else p[FxPhase]=phase=fraction(phase+dt*.35);
+    if(dizzy) eyes=p[EyePhase];
+    else p[EyePhase]=eyes;
+    alpha+=((loading?1.:0.)-alpha)*(1-std::exp(-dt/.06));
+    if(alpha<.004) alpha=spin=0;
+    else spin+=dt*rate;
+    p[Spinner]=std::min(1.,alpha*1.02);
+    p[SpinPhase]=fraction(origin+spin);
+}
+
 void Pursuit::advance(State& p,double dt,const Target& t) {
     if(!(dt>0 && dt<=.05)) throw std::invalid_argument("Invalid pursuit interval");
     const int steps=int(std::ceil(dt/.006));

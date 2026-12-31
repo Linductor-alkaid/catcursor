@@ -50,6 +50,12 @@ struct Pursuit {
     void advance(State& state,double dt,const Target& target);
 };
 
+// These clocks continue between clips, but must not feed back into the mixer.
+struct Effects {
+    double origin=0,rate=0,phase=0,eyes=0,alpha=0,spin=0;
+    void tick(Frame& pose,double dt,bool clipPhase,bool dizzy,bool loading);
+};
+
 struct Follow {
     double vx,vz,turn,yaw,dx,dz,reach,weight;
     bool reduced,hitting;

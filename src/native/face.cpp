@@ -86,12 +86,6 @@ struct Contour {
         plutovg_canvas_stroke(canvas);
     }
 };
-// Dimensions and colors are immutable per coat. Animated channels come
-// from the same native frame that supplied the skeleton.
-enum FaceChannel {
-    EyeAz, EyeEl, EyeRadius, EyeWidth, SpinEl, SpinRadius, SpokeLength, SpokeWidth,
-    EyeColor, LidColor, PupilColor, MouthColor, NoseColor, Muzzle, SpinFrom, SpinTo=SpinFrom+3
-};
 static_assert(SpinTo+3==Geometry::faceSize);
 struct Face {
     const Geometry& geo;

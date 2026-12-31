@@ -13,14 +13,28 @@ using Path=std::vector<double>;
 using Paths=std::vector<Path>;
 struct Part { int part,a,b,rim; };
 struct GridBox { int x0,y0,x1,y1; };
+// Dimensions and colors are immutable per coat. Animated channels come
+// from the same native frame that supplied the skeleton.
+enum FaceChannel {
+    EyeAz, EyeEl, EyeRadius, EyeWidth, SpinEl, SpinRadius, SpokeLength, SpokeWidth,
+    EyeColor, LidColor, PupilColor, MouthColor, NoseColor, Muzzle, SpinFrom, SpinTo=SpinFrom+3
+};
 // Per-canvas working set: no pixel loops retain pointers into the script heap.
 struct Geometry {
     static constexpr int l=48, zA=0,rq=5,nA=6,vA=7,WA=8,XA=7,Sq=30;
     static constexpr int maxSamples=150;
-    static constexpr std::size_t landmarkSize=128, anatomySize=34, faceSize=20;
+    static constexpr std::size_t faceSize=20;
     Geometry();
     motion::Frame frame{};
-    void solve(const double* shape,double* landmarks,bool debug);
+    struct View { double x,y,scale,dpi,width,height; bool debug; };
+    struct Ear { Vec3 tip,base; } ears[2];
+    void solve(SmallPet::Kind species,Dog::Breed breed);
+    void paint(plutovg_canvas* canvas,int coat,const View& view);
+    void effects(plutovg_canvas* canvas,bool front,const View& view);
+    void bones(plutovg_canvas* canvas,double scale) const;
+    void bubble(plutovg_canvas* canvas,const View& view,double alpha) const;
+    // The first dog or hamster drawn supplies the shared letter A in this scene.
+    enum Alphabet { Unset,Canine,Rodent } alphabet=Unset;
     void samples(bool hi);
     void project(double scale);
     Pose pose{};

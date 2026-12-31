@@ -11,7 +11,7 @@ using Clock=std::chrono::steady_clock;
 
 struct Replay {
     bool compare=false, bench=false, allClips=false, largeGallery=false;
-    bool pursuit=false, gait=false;
+    bool pursuit=false, gait=false, effects=false;
     int frames=0, coat=0;
     struct Timing {
         int count=0;
@@ -139,6 +139,30 @@ struct Replay {
             }
             update.add(start,length);
         }
+        if(!bench && effects) {
+            // Alternate live frames and previews in one scene. Exercise both
+            // orders of the shared pug/hamster lettering, near viewport edges.
+            e.bounds({{0,0,480,320}},coat%2?1.5f:1.f);
+            e.reset({30,32}); e.recall({370,220},true);
+            Bitmap preview;
+            for(int i=0;i<96;++i) {
+                if(i==0) e.volume(90);
+                if(i==16) e.busy(true);
+                if(i==24) e.settings.coat=coat==5?3:5;
+                if(i==32) e.volume(10);
+                if(i==42) e.busy(false);
+                if(i==52) e.move({452,45});
+                if(i==56) e.settings.coat=coat==5?5:3;
+                if(i==64) e.volume(100);
+                if(i==80) e.settings.coat=coat;
+                if(i%8==0) {
+                    e.sample(preview,14,(i/8)%8,0,true,192);
+                    image(preview,"interleaved preview"); ++frames;
+                }
+                tick(i,false,1.f/40);
+            }
+            e.bounds({{0,0,1280,800}},1);
+        }
         if(!bench) gallery(e,192,allClips);
         if(!bench && pursuit) {
             // Cross the angle seam, reverse, jump across the screen, then stop
@@ -217,6 +241,7 @@ int main(int argc,char** argv) try {
             std::string option=argv[i];
             if(option=="--pursuit") replay.pursuit=true;
             else if(option=="--gait") replay.gait=true;
+            else if(option=="--effects") replay.effects=true;
             else if(option=="--all-clips") replay.allClips=true;
             else if(option=="--large-gallery") replay.largeGallery=true;
             else throw std::runtime_error("unknown option: "+option);

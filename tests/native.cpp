@@ -21,6 +21,24 @@ static int ink(const Bitmap& pic) {
     return count;
 }
 
+static void checkPreviewIsolation() {
+    Engine e;
+    e.settings.coat=6;
+    e.settings.sound=false;
+    e.bounds({{0,0,1280,800}});
+    e.reset({420,300});
+    e.move({950,500});
+    for(int i=0;i<10;++i) e.tick(1.f/60);
+    // A second renderer forces a redraw even though the live revision is unchanged.
+    Renderer before,after;
+    const auto& a=before.pet(e);
+    Bitmap preview;
+    e.sample(preview,14,3,0,true,640);
+    const auto& b=after.pet(e);
+    CHECK(ink(a)>100 && ink(preview)>100);
+    CHECK(a.width==b.width && a.height==b.height && a.x==b.x && a.y==b.y && a.pixels==b.pixels);
+}
+
 static void checkDesktopBounds() {
     Engine e;
     Renderer r;
@@ -76,6 +94,7 @@ static void checkDesktopBounds() {
 }
 
 int main(int argc, char** argv) try {
+    checkPreviewIsolation();
     checkDesktopBounds();
     for(const auto* coat:coats) {
         for(auto name:{"badge.png","actions.png"})

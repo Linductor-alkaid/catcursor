@@ -92,9 +92,10 @@ endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rig.h"
     CONTENT "static constexpr unsigned char catRig[] = {\n@script_bytes@0};\n" @ONLY)
 set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/motion_bridge.cpp
+    ${native}/canvas.cpp ${native}/layers.cpp ${native}/effects.cpp ${native}/bubble.cpp
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
     ${native}/small_pet.cpp ${native}/dog.cpp ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp ${native}/yarn_physics.cpp)
-add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/canvas.cpp
+add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp
     ${animation_sources} ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
 # Match the separate binary64 multiply/add operations in the reference rig.
 if(MSVC)

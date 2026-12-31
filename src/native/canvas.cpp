@@ -1,221 +1,100 @@
 #include "canvas.h"
 #include "motion_bridge.h"
 #include "yarn.h"
-#include "geometry.h"
+#include "paint.h"
 #include "engine.h"
-#include <plutovg.h>
 #include <cmath>
-#include <stdexcept>
+#include <charconv>
 #include <string_view>
-#include <vector>
+#include <iterator>
+#include <stdexcept>
 
 namespace cat {
 namespace {
-// PlutoVG saves all drawing state except the distinction between stroke
-// and fill paint. Keep those separately and apply them when painting.
-struct Ink {
-    plutovg_color_t fill{0, 0, 0, 1}, stroke{0, 0, 0, 1};
-};
-
-enum Op {
-    Save, Restore, BeginPath, ClosePath, Fill, Stroke, Clip,
-    Translate, Scale, Rotate,
-    Move, Line, Quad, Cubic, Arc, Ellipse,
-    GetAlpha, SetAlpha, Width, Cap, Join, FillColor, StrokeColor
-};
-
+// The original ripple converted the opacity to the shortest decimal first.
+// PlutoVG accumulates the decimal digits in float, not as a double cast.
+void rippleColor(plutovg_canvas_t* canvas,std::string_view prefix,double alpha) {
+    char css[64];
+    prefix.copy(css,prefix.size());
+    auto format=alpha>0 && alpha<1e-6 ? std::chars_format::scientific : std::chars_format::fixed;
+    auto end=std::to_chars(css+prefix.size(),css+sizeof(css)-1,alpha,format);
+    if(end.ec!=std::errc{}) throw std::runtime_error("Invalid ripple opacity");
+    *end.ptr=')';
+    plutovg_color_t color;
+    if(!plutovg_color_parse(&color,css,int(end.ptr-css+1))) throw std::runtime_error("Invalid ripple color");
+    plutovg_canvas_set_color(canvas,&color);
+}
+void ripple(plutovg_canvas_t* canvas,double x,double y,double scale,double time) {
+    double fade=1-time/.5,radius=scale*(8+34*(1-std::pow(fade,3)));
+    plutovg_canvas_new_path(canvas);
+    plutovg_canvas_ellipse(canvas,float(x),float(y),float(radius),float(radius*Geometry::B));
+    rippleColor(canvas,"rgba(0,0,0,",.07*fade);
+    plutovg_canvas_fill_preserve(canvas);
+    plutovg_canvas_set_line_width(canvas,float(2.5*fade+.5));
+    rippleColor(canvas,"rgba(246,246,243,",fade);
+    plutovg_canvas_stroke(canvas);
+}
+void drawYarn(plutovg_canvas_t* canvas,const Yarn& ball,double flash) {
+    ball.draw(canvas);
+    if(flash<=0) return;
+    double phase=std::fmod((1.4-flash)/.7,1.),radius=ball.size()+9+32*phase;
+    paint::Pen pen{canvas};
+    pen.alpha(1-phase); pen.begin();
+    plutovg_canvas_arc(canvas,float(ball.centerX()),float(ball.centerY()),float(radius),0,float(paint::tau),false);
+    pen.stroke(0xffffff,5); pen.stroke(0xe39d12,2.5);
+}
 } // namespace
 
 struct Canvas::State {
     Yarn& yarn;
     JSContext* ctx;
-    JSValue obj = JS_UNDEFINED;
-    plutovg_canvas_t* canvas = nullptr;
-    std::vector<Ink> colors;
-
-    State(JSContext* context,Yarn& ball) : yarn(ball),ctx(context) {
-        // The archived rig uses a stable, shallow save/restore stack. Reserve
-        // it once so drawing a frame never grows the vector on the hot path.
-        colors.reserve(32);
-    }
+    JSValue obj=JS_UNDEFINED;
+    plutovg_canvas_t* canvas=nullptr;
+    Geometry geo;
+    State(JSContext* context,Yarn& ball):yarn(ball),ctx(context) {}
     ~State() {
-        if (canvas) plutovg_canvas_destroy(canvas);
-        if (JS_IsObject(obj)) JS_SetOpaque(obj, nullptr);
-        JS_FreeValue(ctx, obj);
+        if(canvas) plutovg_canvas_destroy(canvas);
+        if(JS_IsObject(obj)) JS_SetOpaque(obj,nullptr);
+        JS_FreeValue(ctx,obj);
     }
 
-    // QuickJS checks the receiver class before exposing the native pointer.
-    // The rig emits thousands of vertices per shadow, so keep numeric calls
-    // allocation-free and specialize their parameter counts at compile time.
-    template<Op op, int count = 0>
-    static JSValue draw(JSContext* ctx, JSValueConst self, int argc, JSValueConst* argv, int id) {
-        auto* state = static_cast<State*>(JS_GetOpaque2(ctx, self, id));
-        if (!state) return JS_EXCEPTION;
-        auto* g = state->canvas;
-        if (!g) return JS_ThrowTypeError(ctx, "No active drawing surface");
-        if (argc < count) return JS_ThrowTypeError(ctx, "Missing drawing arguments");
-        float p[6];
-        for (int i = 0; i < count; ++i) {
-            double v;
-            if (JS_ToFloat64(ctx, &v, argv[i]) < 0) return JS_EXCEPTION;
-            p[i] = static_cast<float>(v);
-            if (!std::isfinite(p[i])) return JS_UNDEFINED;
-        }
-        auto& colors = state->colors;
-        switch (op) {
-        case Save:
-            try {
-                colors.push_back(colors.back());
-            } catch (const std::bad_alloc&) {
-                return JS_ThrowOutOfMemory(ctx);
-            }
-            plutovg_canvas_save(g);
-            break;
-        case Restore:
-            if (colors.size() > 1) {
-                colors.pop_back();
-                plutovg_canvas_restore(g);
-            }
-            break;
-        case BeginPath: plutovg_canvas_new_path(g); break;
-        case ClosePath: plutovg_canvas_close_path(g); break;
-        case Move: plutovg_canvas_move_to(g, p[0], p[1]); break;
-        case Line: plutovg_canvas_line_to(g, p[0], p[1]); break;
-        case Quad: plutovg_canvas_quad_to(g, p[0], p[1], p[2], p[3]); break;
-        case Cubic: plutovg_canvas_cubic_to(g, p[0], p[1], p[2], p[3], p[4], p[5]); break;
-        case Arc:
-            plutovg_canvas_arc(g, p[0], p[1], p[2], p[3], p[4], argc > 5 && JS_ToBool(ctx, argv[5]));
-            break;
-        case Ellipse:
-            // The yarn shadows and click ripples use full, axis-aligned ellipses.
-            plutovg_canvas_ellipse(g, p[0], p[1], p[2], p[3]);
-            break;
-        case Translate: plutovg_canvas_translate(g, p[0], p[1]); break;
-        case Scale: plutovg_canvas_scale(g, p[0], p[1]); break;
-        case Rotate: plutovg_canvas_rotate(g, p[0]); break;
-        // Canvas paths survive painting. The rig frequently follows fill()
-        // with clip() or stroke() on the same outline.
-        case Fill:
-            plutovg_canvas_set_color(g, &colors.back().fill);
-            plutovg_canvas_fill_preserve(g);
-            break;
-        case Stroke:
-            plutovg_canvas_set_color(g, &colors.back().stroke);
-            plutovg_canvas_stroke_preserve(g);
-            break;
-        case Clip: plutovg_canvas_clip_preserve(g); break;
-        case GetAlpha: return JS_NewFloat64(ctx, plutovg_canvas_get_opacity(g));
-        case SetAlpha:
-            if (p[0] >= 0 && p[0] <= 1) plutovg_canvas_set_opacity(g, p[0]);
-            break;
-        case Width:
-            if (p[0] > 0) plutovg_canvas_set_line_width(g, p[0]);
-            break;
-        case Cap:
-        case Join:
-        case FillColor:
-        case StrokeColor: {
-            const char* text = JS_ToCString(ctx, argv[0]);
-            if (!text) return JS_EXCEPTION;
-            std::string_view value(text);
-            if (op == Cap) {
-                plutovg_canvas_set_line_cap(g, value == "round" ? PLUTOVG_LINE_CAP_ROUND :
-                    value == "square" ? PLUTOVG_LINE_CAP_SQUARE : PLUTOVG_LINE_CAP_BUTT);
-            } else if (op == Join) {
-                plutovg_canvas_set_line_join(g, value == "round" ? PLUTOVG_LINE_JOIN_ROUND :
-                    value == "bevel" ? PLUTOVG_LINE_JOIN_BEVEL : PLUTOVG_LINE_JOIN_MITER);
-            } else {
-                auto& ink = colors.back();
-                plutovg_color_parse(op == StrokeColor ? &ink.stroke : &ink.fill, text, -1);
-            }
-            JS_FreeCString(ctx, text);
-            break;
-        }
-        }
-        return JS_UNDEFINED;
-    }
-
-    Geometry geo{};
-
-    // Borrow the script buffer only for the duration of a synchronous call.
-    template<class T>
-    static T* buffer(JSContext* ctx, JSValueConst v, size_t count) {
-        size_t bytes=0;
-        auto* data=JS_GetArrayBuffer(ctx,&bytes,v);
-        if(!data || count>bytes/sizeof(T)) throw std::runtime_error("Invalid rig array");
-        return reinterpret_cast<T*>(data);
-    }
-    static JSValue kernel(JSContext* ctx,JSValueConst self,int argc,JSValueConst* argv,int magic) {
-        auto* state=static_cast<State*>(JS_GetOpaque2(ctx,self,magic>>4));
+    // Scene commands only. Paths, paint state and landmarks stay in C++.
+    enum Op { Animal, View, Impact, Pet, Ball };
+    template<Op op>
+    static JSValue draw(JSContext* ctx,JSValueConst self,int argc,JSValueConst* argv,int id) {
+        auto* state=static_cast<State*>(JS_GetOpaque2(ctx,self,id));
         if(!state) return JS_EXCEPTION;
-        auto& g=state->geo;
         auto canvas=state->canvas;
-        if(!canvas) return JS_ThrowTypeError(ctx,"Missing drawing surface");
+        if(op!=Animal && !canvas) return JS_ThrowTypeError(ctx,"No active drawing surface");
         auto number=[&](int i) {
             double n;
             if(i>=argc || JS_ToFloat64(ctx,&n,argv[i])<0 || !std::isfinite(n))
-                throw std::runtime_error("Invalid rig argument");
+                throw std::invalid_argument("Invalid drawing argument");
             return n;
         };
-        auto index=[&](int i) { return static_cast<int>(number(i)); };
+        auto coat=[&](int i) {
+            double n=number(i);
+            if(n<0 || n>=std::size(coats) || n!=std::floor(n)) throw std::invalid_argument("Invalid coat");
+            return int(n);
+        };
         try {
-            switch(magic&15) {
-            case 0: g.samples(number(0)!=0); break;
-            case 1:
-                if(argc!=4) throw std::runtime_error("Missing pose");
-                g.frame=MotionBridge::readPose(ctx,argv[0]);
-                g.solve(buffer<double>(ctx,argv[1],Geometry::anatomySize),
-                        buffer<double>(ctx,argv[2],Geometry::landmarkSize),number(3)!=0);
-                break;
-            case 2: g.paintDog(canvas,{index(0),index(1),index(2),index(3),index(4),index(5),index(6)}); break;
-            case 3: g.shadow(canvas,g.frame[motion::Shadow],g.frame[motion::Scale],g.pose.root.x,g.pose.root.z,index(0)!=0); break;
-            case 4:
-                g.tipLX=number(1); g.tipLY=number(2); g.tipRX=number(3); g.tipRY=number(4);
-                g.project(number(0));
-                break;
-            case 5:
-                plutovg_canvas_set_color(canvas,&state->colors.back().fill);
-                g.rim(canvas,number(0));
-                break;
-            case 7:
-                plutovg_canvas_set_color(canvas,&state->colors.back().fill);
-                g.stripes(canvas,number(0)!=0,g.frame[motion::Spinner]);
-                break;
-            case 10: g.paintSmallPet(canvas,index(0),index(1),index(2)); break;
-            case 9:
-                if(argc!=2) throw std::runtime_error("Missing facial pose");
-                g.face(canvas,buffer<double>(ctx,argv[0],Geometry::faceSize),number(1));
-                break;
-            case 8:
-                state->yarn.draw(canvas);
-                break;
-            case 6: {
-                const auto paths=g.zq(g.xA,number(0),index(1),{0,0,g.FA-1,g.pA-1});
-                plutovg_canvas_new_path(canvas);
-                for(const auto& path:paths) {
-                    size_t n=path.size();
-                    if(n<4) continue;
-                    plutovg_canvas_move_to(canvas,float((path[n-2]+path[0])*.5),float((path[n-1]+path[1])*.5));
-                    for(size_t i=0;i<n;i+=2) {
-                        size_t next=(i+2)%n;
-                        plutovg_canvas_quad_to(canvas,float(path[i]),float(path[i+1]),
-                            float((path[i]+path[next])*.5),float((path[i+1]+path[next+1])*.5));
-                    }
-                    plutovg_canvas_close_path(canvas);
-                }
-                break;
-            }
+            if constexpr(op==Animal) {
+                int index=coat(0);
+                return JS_NewString(ctx,index<2?"cat":coats[index]);
+            } else if constexpr(op==View) {
+                float dpi=float(number(0));
+                plutovg_canvas_scale(canvas,dpi,dpi);
+                plutovg_canvas_translate(canvas,float(number(1)),float(number(2)));
+            } else if constexpr(op==Impact) ripple(canvas,number(0),number(1),number(2),number(3));
+            else if constexpr(op==Ball) drawYarn(canvas,state->yarn,number(0));
+            else if constexpr(op==Pet) {
+                const Geometry::View view{number(2),number(3),number(4),number(5),number(6),number(7),number(8)!=0};
+                state->geo.frame=MotionBridge::readPose(ctx,argv[0]);
+                state->geo.paint(canvas,coat(1),view);
             }
             return JS_UNDEFINED;
-        } catch(const std::exception& error) { return JS_ThrowInternalError(ctx,"%s",error.what()); }
+        } catch(const std::exception& e) { return JS_ThrowInternalError(ctx,"%s",e.what()); }
     }
-    void bindKernels(JSClassID id) {
-        const char* funcs[]={"samples","solve","dog","shadow","field","rim","contour","stripes","yarn","face","smallPet"};
-        for(int i=0;i<int(std::size(funcs));++i)
-            JS_SetPropertyStr(ctx,obj,funcs[i],JS_NewCFunctionMagic(ctx,kernel,funcs[i],0,
-                              JS_CFUNC_generic_magic,(id<<4)|i));
-    }
-
     void bind() {
         JSClassID id = 0;
         JSRuntime* rt = JS_GetRuntime(ctx);
@@ -226,7 +105,6 @@ struct Canvas::State {
         obj = JS_NewObjectClass(ctx, id);
         if (JS_IsException(obj) || JS_SetOpaque(obj, this) < 0)
             throw std::runtime_error("Cannot create PlutoVG");
-        bindKernels(id);
         auto function = [&](const char* name, int length, JSCFunctionMagic* fn) {
             return JS_NewCFunctionMagic(ctx, fn, name, length, JS_CFUNC_generic_magic, id);
         };
@@ -234,35 +112,11 @@ struct Canvas::State {
             if (JS_SetPropertyStr(ctx, obj, name, function(name, length, fn)) < 0)
                 throw std::runtime_error("Cannot bind PlutoVG method");
         };
-        auto style = [&](const char* name, JSCFunctionMagic* set, JSCFunctionMagic* get = nullptr) {
-            JSAtom atom = JS_NewAtom(ctx, name);
-            int result = JS_DefinePropertyGetSet(ctx, obj, atom,
-                get ? function(name, 0, get) : JS_UNDEFINED, function(name, 1, set), JS_PROP_ENUMERABLE);
-            JS_FreeAtom(ctx, atom);
-            if (result < 0) throw std::runtime_error("Cannot bind PlutoVG style");
-        };
-        method("save", 0, draw<Save>);
-        method("restore", 0, draw<Restore>);
-        method("beginPath", 0, draw<BeginPath>);
-        method("closePath", 0, draw<ClosePath>);
-        method("moveTo", 2, draw<Move, 2>);
-        method("lineTo", 2, draw<Line, 2>);
-        method("quadraticCurveTo", 4, draw<Quad, 4>);
-        method("bezierCurveTo", 6, draw<Cubic, 6>);
-        method("arc", 5, draw<Arc, 5>);
-        method("ellipse", 4, draw<Ellipse, 4>);
-        method("fill", 0, draw<Fill>);
-        method("stroke", 0, draw<Stroke>);
-        method("clip", 0, draw<Clip>);
-        method("translate", 2, draw<Translate, 2>);
-        method("scale", 2, draw<Scale, 2>);
-        method("rotate", 1, draw<Rotate, 1>);
-        style("globalAlpha", draw<SetAlpha, 1>, draw<GetAlpha>);
-        style("lineWidth", draw<Width, 1>);
-        style("lineCap", draw<Cap>);
-        style("lineJoin", draw<Join>);
-        style("fillStyle", draw<FillColor>);
-        style("strokeStyle", draw<StrokeColor>);
+        method("animal",1,draw<Animal>);
+        method("view",3,draw<View>);
+        method("impact",4,draw<Impact>);
+        method("pet",9,draw<Pet>);
+        method("yarn",1,draw<Ball>);
     }
 };
 
@@ -281,7 +135,6 @@ void Canvas::begin(Bitmap& bitmap) {
     if (bitmap.width <= 0 || bitmap.height <= 0 ||
         bitmap.pixels.size() < size_t(bitmap.width) * bitmap.height * 4)
         throw std::invalid_argument("Invalid drawing surface");
-    state->colors.assign(1, Ink{});
     // PlutoVG's native premultiplied ARGB32 is BGRA in little-endian memory.
     auto* surface = plutovg_surface_create_for_data(bitmap.pixels.data(), bitmap.width, bitmap.height,
                                                    bitmap.width * 4);

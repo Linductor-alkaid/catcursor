@@ -76,7 +76,7 @@ set(animation_sources ${native}/gait.cpp ${native}/motion.cpp ${native}/controll
     ${native}/canvas.cpp ${native}/layers.cpp ${native}/effects.cpp ${native}/bubble.cpp
     ${native}/pose.cpp ${native}/samples.cpp ${native}/face.cpp
     ${native}/small_pet.cpp ${native}/dog.cpp ${native}/markings.cpp ${native}/stripes.cpp ${native}/yarn.cpp ${native}/yarn_physics.cpp)
-add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp
+add_library(cat_engine ${engine_type} ${native}/engine.cpp ${native}/render.cpp ${native}/workshop.cpp ${native}/model.cpp ${native}/gltf.cpp
     ${native}/diagnostics.cpp
     ${animation_sources} ${native}/field.cpp ${native}/shadow.cpp ${native}/rim.cpp)
 # Match the separate binary64 multiply/add operations in the reference rig.
@@ -86,7 +86,7 @@ else()
     set_source_files_properties(${animation_sources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 target_include_directories(cat_engine PUBLIC ${native} PRIVATE "${kairo_SOURCE_DIR}/include")
-target_link_libraries(cat_engine PRIVATE eui::neo plutovg eui_zlib Threads::Threads)
+target_link_libraries(cat_engine PRIVATE eui::neo plutovg png_static eui_zlib Threads::Threads)
 if(engine_type STREQUAL "SHARED")
     # libstdc++ 10 ships <charconv> but lacks floating-point to_chars.
     include(CheckCXXSourceCompiles)
@@ -171,15 +171,20 @@ target_link_libraries(audio_test PRIVATE cat_engine Threads::Threads)
 add_test(NAME audio COMMAND audio_test)
 set_tests_properties(audio PROPERTIES TIMEOUT 10 ENVIRONMENT
     "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/audio-test;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/audio-test")
+add_executable(workshop_test tests/workshop.cpp)
+target_link_libraries(workshop_test PRIVATE cat_engine)
+add_test(NAME workshop COMMAND workshop_test)
+set_tests_properties(workshop PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_executable(cat_test tests/native.cpp)
 target_link_libraries(cat_test PRIVATE cat_engine)
 add_test(NAME engine COMMAND cat_test)
 set_tests_properties(engine PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist")
 install(TARGETS CatCursor CatCursorStudio RUNTIME DESTINATION .)
 install(FILES LICENSE packaging/README.md DESTINATION .)
+install(FILES docs/workshop.md docs/workshop.schema.json DESTINATION docs)
 install(FILES "${EUI_NEO_DIR}/LICENSE" DESTINATION . RENAME EUI-NEO-LICENSE.txt)
 install(FILES "${plutovg_SOURCE_DIR}/LICENSE" DESTINATION . RENAME PlutoVG-LICENSE.txt)
 install(FILES "${kairo_SOURCE_DIR}/LICENSE" DESTINATION . RENAME Kairo-LICENSE.txt)
 install(FILES "${EUI_NEO_DIR}/assets/JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf"
     "${EUI_NEO_DIR}/assets/Font Awesome 7 Free-Solid-900.otf" DESTINATION assets)
-install(DIRECTORY assets/ DESTINATION assets FILES_MATCHING PATTERN "*.png" PATTERN "*.mp3")
+install(DIRECTORY assets/ DESTINATION assets FILES_MATCHING PATTERN "*.png" PATTERN "*.mp3" PATTERN "manifest.json" PATTERN "*.glb")

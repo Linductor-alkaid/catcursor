@@ -87,6 +87,7 @@ sleep 1
 timeout 15 xdotool search --sync --onlyvisible --name '^Cat Cursor Studio$' >/dev/null
 studio=$(pgrep -P "$pid" -x CatCursorStudio)
 check_engine "$studio"
+"$app" --workshop
 "$app" --bones
 "$app" --play
 "$app" --exit

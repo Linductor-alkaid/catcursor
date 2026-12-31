@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "workshop.h"
 #include "clips.h"
 #include "scene.h"
 #include "yarn.h"
@@ -66,7 +67,7 @@ struct Canvas::State {
 };
 Canvas::Canvas():state(std::make_unique<State>()) {}
 Canvas::~Canvas() { end(); }
-void Canvas::draw(const Rig& rig,bool yarn,double x,double y,double flash) {
+void Canvas::draw(const Rig& rig,bool yarn,double x,double y,double flash,const workshop::RigStyle* custom) {
     auto canvas=state->canvas;
     const auto& pet=rig.animal().output().pet;
     double cx=yarn?rig.ball.centerX():pet.x,cy=yarn?rig.ball.centerY():pet.y;
@@ -75,7 +76,9 @@ void Canvas::draw(const Rig& rig,bool yarn,double x,double y,double flash) {
     if(yarn) { drawYarn(canvas,rig.ball,flash); return; }
     for(const auto& r:rig.ripples) ripple(canvas,r.x,r.y,r.scale,r.age);
     state->geo.frame=rig.animal().pose();
-    state->geo.paint(canvas,rig.coat,{pet.x,pet.y,pet.scale,rig.dpi,rig.width,rig.height,false});
+    const auto& output=rig.animal().output();
+    if(custom) custom->animate(state->geo.frame,int(output.state),output.phase);
+    state->geo.paint(canvas,rig.coat,{pet.x,pet.y,pet.scale,rig.dpi,rig.width,rig.height,false},custom);
 }
 
 void Canvas::begin(Bitmap& bitmap) {
@@ -91,15 +94,14 @@ void Canvas::begin(Bitmap& bitmap) {
     plutovg_surface_destroy(surface);
 }
 
-void Canvas::preview(int coat,int clip,int direction,int frame,bool bones,int side) {
-    const auto& info=motion::catalog[clip];
-    const double yaw=direction*3.141592653589793/4;
-    const double phase=double(frame)/(info.loop?info.frames:info.frames-1);
+void Canvas::preview(int coat,int clip,double yaw,double phase,bool bones,int side,
+                     const workshop::RigStyle* custom) {
     auto kind=coat<2?motion::Gait::Cat:motion::Gait::Kind(coat-1);
     auto& geo=state->geo;
     geo.frame=motion::sampleClip(kind,motion::Clip(clip),phase,yaw);
     geo.frame[motion::Yaw]+=yaw;
-    geo.paint(state->canvas,coat,{side/2.,side*.75,side/192.,1,double(side),double(side),bones});
+    if(custom) custom->animate(geo.frame,clip,phase);
+    geo.paint(state->canvas,coat,{side/2.,side*.75,side/192.,1,double(side),double(side),bones},custom);
 }
 
 void Canvas::end() {

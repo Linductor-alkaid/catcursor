@@ -179,7 +179,7 @@ void closeChannel() {
     studioActive=false;
 }
 void openView(const string& arg) {
-    char page=arg=="--sheet"?'1':arg=="--bones"?'2':'0';
+    char page=arg=="--sheet"?'1':arg=="--bones"?'2':arg=="--workshop"?'3':'0';
     if(preview) {
         if(studioFd>=0) send(studioFd,&page,1,MSG_NOSIGNAL);
         return;
@@ -264,7 +264,8 @@ void makeTray() {
     auto *play = entry(menu, "Cat Cursor · 试玩", [] { openView("--play"); });
     auto *pets = group(menu, "切换角色");
     for(int i=0;i<7;++i)
-        entry(pets,cat::names[i],[i]{ prefs.coat=i; save(); },[i]{ return prefs.coat==i; });
+        entry(pets,cat::names[i],[i]{ prefs.coat=i; prefs.pack.reset(); save(); },[i]{ return !prefs.pack && prefs.coat==i; });
+    entry(menu,"创意工坊",[]{ openView("--workshop"); });
     auto *scales=group(menu,"宠物大小");
     for(int n:{50,75,100,125,150,200})
         entry(scales,to_string(n)+"%",[n]{ prefs.scale=n; save(); },[n]{ return prefs.scale==n; });
@@ -407,7 +408,7 @@ int command(GApplication *application, GApplicationCommandLine *line, gpointer) 
         g_application_hold(application);
         if (!testing) prefs.load();
         auto *screen = gdk_screen_get_default();
-        if (arg != "--play" && arg != "--sheet" && arg != "--bones") {
+        if (arg != "--play" && arg != "--sheet" && arg != "--bones" && arg != "--workshop") {
             if (gnome && GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default())) {
                 start();
                 return failure;
@@ -437,9 +438,9 @@ gboolean quit(gpointer) {
 
 int main(int argc, char **argv) {
     if (argc > 2 || (argc == 2 && !contains({"--test", "--exit", "--toggle", "--active", "--recall", "--play",
-                                             "--sheet", "--bones"},
+                                             "--sheet", "--bones", "--workshop"},
                                             argv[1]))) {
-        g_print("catcursor [--play|--sheet|--bones|--toggle|--recall|--active|--exit|--test]\n");
+        g_print("catcursor [--play|--sheet|--bones|--workshop|--toggle|--recall|--active|--exit|--test]\n");
         return argc == 2 && string(argv[1]) == "--help" ? 0 : 1;
     }
     // Ask the extension before acquiring the GtkApplication name. Its child

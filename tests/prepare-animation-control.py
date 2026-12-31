@@ -7,8 +7,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'f1c873c43ec9fd3e1f89e53c9fd43f27a7f1a60d'
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--layout-only', action='store_true', help='only match the replay driver Settings layout')
 parser.add_argument('destination', type=Path, help='new directory for the control build')
-output = parser.parse_args().destination.resolve()
+args = parser.parse_args()
+output = args.destination.resolve()
 output.mkdir(parents=True, exist_ok=False)
 # Export a fixed revision, not a checkout that could contain local changes.
 archive = subprocess.check_output(['git', 'archive', '--format=tar', BASE], cwd=ROOT)
@@ -24,6 +26,11 @@ def replace(path, old, new):
 
 
 native = Path('src/native')
+# Keep the replay driver's Settings layout identical in the archived engine.
+replace(native / 'engine.h', '    void load();',
+        '    std::shared_ptr<const void> pack;\n    void load();')
+if args.layout_only:
+    raise SystemExit(0)
 for name in ('field.cpp', 'shadow.cpp', 'rim.cpp'):
     source = (ROOT / native / name).read_text()
     (output / native / name).write_text(source.replace('xy[i]', '$q[i]'))

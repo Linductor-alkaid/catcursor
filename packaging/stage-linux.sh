@@ -16,3 +16,9 @@ for coat in black orange dog pug dachshund hamster rabbit; do
     mkdir -p "$app/assets/$coat"
     install -m644 "dist/assets/$coat/badge.png" "dist/assets/$coat/actions.png" "$app/assets/$coat/"
 done
+mkdir -p "$app/docs" "$app/assets/workshop/sprout" "$app/assets/workshop/mint"
+mkdir -p "$app/assets/workshop/ember"
+install -m644 dist/assets/workshop/ember/manifest.json dist/assets/workshop/ember/model.glb "$app/assets/workshop/ember/"
+install -m644 dist/assets/workshop/mint/manifest.json "$app/assets/workshop/mint/"
+install -m644 dist/docs/workshop.md dist/docs/workshop.schema.json "$app/docs/"
+install -m644 dist/assets/workshop/sprout/manifest.json dist/assets/workshop/sprout/pet.png "$app/assets/workshop/sprout/"

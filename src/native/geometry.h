@@ -9,6 +9,7 @@
 
 struct plutovg_canvas;
 namespace cat {
+namespace workshop { struct RigStyle; }
 using Path=std::vector<double>;
 using Paths=std::vector<Path>;
 struct Part { int part,a,b,rim; };
@@ -29,7 +30,7 @@ struct Geometry {
     struct View { double x,y,scale,dpi,width,height; bool debug; };
     struct Ear { Vec3 tip,base; } ears[2];
     void solve(SmallPet::Kind species,Dog::Breed breed);
-    void paint(plutovg_canvas* canvas,int coat,const View& view);
+    void paint(plutovg_canvas* canvas,int coat,const View& view,const workshop::RigStyle* custom);
     void effects(plutovg_canvas* canvas,bool front,const View& view);
     void bones(plutovg_canvas* canvas,double scale) const;
     void bubble(plutovg_canvas* canvas,const View& view,double alpha) const;

@@ -7,6 +7,7 @@
 <p align="center">
   <strong><a href="https://cat-cursor-xi.vercel.app/">体验并支持原版 Cat Cursor ↗</a></strong>
   &nbsp; · &nbsp; <a href="https://x.com/bitan_builds">原作者 Bitan Paul</a>
+  &nbsp; · &nbsp; <a href="#workshop">创意工坊</a>
   &nbsp; · &nbsp; <a href="#linux">Linux 安装</a>
   &nbsp; · &nbsp; <a href="#wayland">Wayland 扩展</a>
   &nbsp; · &nbsp; <a href="#windows">Windows 安装</a>
@@ -26,7 +27,7 @@
 **桌面跟随、音效、试玩和动作图鉴都能离线使用。** 小猫的朝向、步幅和落爪位置随鼠标轨迹实时计算。碰球、抓取、甩出和反弹沿用存档里的动作控制与物理逻辑。想对照旧版，可以查看 [v0.3.7](https://github.com/sudoevolve/catcursor-personal/tree/v0.3.7)。
 
 - **日常跟随**　CPU 计算关节、步态、触球和反弹，用 PlutoVG 绘制宠物和毛线球。Windows 使用两个小型透明窗口，Linux 用 GTK 和 Cairo 更新动画所在区域。静止和睡眠时降低刷新频率。
-- **试玩与图鉴**　Cat Cursor Studio 采用 [EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9)，只在打开试玩、动作图鉴或骨骼视图时启动。Studio 用 OpenGL 绘制界面，宠物和球沿用桌面版的动画引擎。图鉴提供 7 个角色、16 个动作和 8 个观察方向，使用原作的帧数和时长。桌面跟随和试玩支持连续转向。
+- **试玩与图鉴**　Cat Cursor Studio 采用 [EUI-NEO v0.6.9](https://github.com/sudoevolve/EUI-NEO/tree/v0.6.9)，只在打开试玩、动作图鉴、骨骼视图或创意工坊时启动。Studio 用 OpenGL 绘制界面，宠物和球沿用桌面版的动画引擎。图鉴提供 7 个角色、16 个动作和 8 个观察方向，使用原作的帧数和时长。桌面跟随和试玩支持连续转向。
 - **本地资源**　实时绘制宠物、毛线球和骨骼。图鉴仅保留当前大图和可见的 8 张缩略图。图标、音效和字体约占 3.2 MiB 磁盘空间。构建和运行都无需 Node.js、npm、WebView2 或 WebKitGTK。
 
 ### 先选运行方式
@@ -210,6 +211,24 @@ ls -lh dist/*.deb
 
 Linux 命令使用 `.deb` 入口。直接运行源码构建时，将 `catcursor` 换成 `./dist/catcursor`。再次运行程序可打开试玩页，Studio 在前台时桌面宠物暂时隐藏。快捷键冲突时请使用托盘或命令行。两个平台都支持 `--active`，退出码 `0` 表示正在跟随，`2` 表示暂未跟随，`1` 表示没有桌面实例。
 
+<a id="workshop"></a>
+## 创意工坊 · 自定义宠物
+
+在 Studio 选择「创意工坊」，点 **模型示例 → 编辑动画**，试着给橘灯小狐做一个歪头动作。也可以点「导入模型」直接选择 Blender 导出的 GLB。也可以直接运行 `catcursor --workshop` 或 `.\dist\CatCursor.exe --workshop`。
+
+<p align="center"><img src="docs/images/workshop.png" width="820" alt="创意工坊预览薄荷虎斑的骨骼与连续转向，左侧是本地作品列表，右侧可导出或使用作品"></p>
+
+- **模型作品（`model`）**　支持自带蒙皮和骨骼的 GLB / glTF。绑定已有动作，或在 Studio 选择关节、调整 XYZ 转角、打关键帧。自定义动作随作品包分享。
+
+<p align="center"><img src="docs/images/workshop-editor.png" width="820" alt="橘灯小狐的动画编辑器，选中头部关节并在时间轴中点设置 20 度旋转"></p>
+
+- **骨骼作品（`rig`）**　只需一份 `manifest.json`。从七个内置体型中选择模板，自定义配色、头身比例、爪子、尾巴和关节关键帧。桌面和试玩支持连续转向，工坊可拖动角度并显示骨骼。
+- **帧图作品（`sprite`）**　一张透明的 `pet.png` 加一份 `manifest.json`，从一帧待机开始，按需补充走路、拍爪、滚动、睡觉等 16 种动作。支持左右镜像。
+
+工坊离线工作，支持导入、预览、切换和导出。分享时发送完整作品文件夹即可。系统指针设置独立保留。
+
+[创作指南与接口文档](docs/workshop.md) · [JSON Schema](docs/workshop.schema.json) · [小狐模型](assets/workshop/ember/model.glb) · [薄荷虎斑示例](assets/workshop/mint/manifest.json) · [豆芽啾示例](assets/workshop/sprout/)
+
 ## 试玩与动作图鉴
 
 可从托盘进入 Studio。两个平台都可以给桌面程序附加 `--play`、`--sheet`、`--bones` 参数，分别打开试玩、动作图鉴、骨骼视图。例如 Windows 运行 `.\dist\CatCursor.exe --sheet`。
@@ -297,9 +316,10 @@ CATCURSOR_TEST_SCALE=1.5 ./tests/wayland.sh
 CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 ```
 
+- CTest 的 `workshop` 在临时配置目录检查导入导出、非法清单、损坏图片、镜像、动作回退、骨骼模板、模型蒙皮、动作绑定、关键帧保存、连续转向、切换角色和设置持久化。
 - CTest 的 `motion` 直接检查 C++ 的摇动识别、连击队列、冲击关键帧、部件延时、跨角度混合、镜像和过渡中断、指针追随和转向、走跑切换、落脚顺序、缩放平移、拍爪与拖拽、毛线球的平移、击打与抓取、犬类垂耳与口鼻、兔耳骨骼与轮廓的时序和仓鼠脸颊形变，无需创建绘图表面。
 - CTest 的 `native_only` 扫描产物中的脚本引擎标记。Linux 检查动态依赖（包括私有引擎），Windows 扫描两个程序中的浏览器运行库标记。
-- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，确认日常跟随不启动 Studio、不加载 WebKit 或 QuickJS。随后打开图鉴，确认 Studio 窗口可见且加载了原生引擎，再发送骨骼和试玩命令。
+- `tests/linux.sh` 使用 Xvfb 检查残影、拖放、Ctrl 穿透、快捷键和跨进程命令，确认日常跟随不启动 Studio、不加载 WebKit 或 QuickJS。随后打开图鉴，确认 Studio 窗口可见且加载了原生引擎，再发送工坊、骨骼和试玩命令。
 - `tests/deb.sh` 使用私有 dpkg 数据库，检查两个程序能否加载包内引擎、私有引擎目录是否混入网页或脚本文件、包是否引入浏览器或 QuickJS 依赖，以及安装与卸载、桌面入口、资源清单和主题恢复，还会在 100% 和 200% 缩放下运行包内 X11 程序。Plasma 部分只模拟命令接口。
 - `tests/wayland.sh` 关闭 XWayland，GNOME 46 使用嵌套会话，GNOME 50 使用无头合成器和虚拟指针。日志和 GNOME 46 截图位于 `test-output/wayland/`。
 
@@ -307,10 +327,10 @@ CATCURSOR_TEST_SCALE=2 ./tests/wayland.sh
 
 ### 动画逐像素对照与性能回归（Linux）
 
-用同一台机器、同一编译器和 Release 配置构建两版引擎。下面以迁移前的 `f1c873c` 为基线，从仓库根目录运行；已有基线库时可跳过前两步，直接传入其所在目录。两版 `libcatcursor_engine.so` 的 C++ ABI 必须兼容。
+用同一台机器、同一编译器和 Release 配置构建两版引擎。下面以迁移前的 `f1c873c` 为基线，从仓库根目录运行；已有基线库时可跳过前两步，直接传入其所在目录。两版 `libcatcursor_engine.so` 的 C++ ABI 必须兼容。工坊扩展了 `Settings`，请使用更新后的准备脚本在新目录重新构建旧版对照库。
 
 ```bash
-git worktree add --detach .cache/animation/reference f1c873c
+python3 tests/prepare-animation-control.py --layout-only .cache/animation/reference
 (cd .cache/animation/reference && ./build.sh)
 ./build.sh
 cmake --build .cache/native-linux --target cat_replay

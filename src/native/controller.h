@@ -16,7 +16,7 @@ public:
         Yarn::Pet pet{};
         Yarn::Grip grip{};
         Clip state=Clip::Idle;
-        double hotX=0,hotY=0,away=0;
+        double hotX=0,hotY=0,away=0,phase=0;
         int hit=0;
     };
     Controller(Gait::Kind kind,Pointer p,double scale);

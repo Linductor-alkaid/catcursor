@@ -370,6 +370,15 @@ void Controller::animate(double dt,Gait::Kind kind,bool loading,Ground aim,Groun
         else if(clip==Clip::Idle) state=turnRate || gait.mode==Gait::Walk?Clip::Walk:gait.mode==Gait::Run?Clip::Run:Clip::Idle;
     }
     out.pet={root.x*scale,root.z*scale*elevation,scale,live[Yaw]};
+    // Sprite packs follow the same action clocks, including reverse rolls.
+    double phase=play.phase;
+    if(state==Clip::Idle) phase=gait.idleTime;
+    else if(state==Clip::Walk || state==Clip::Run) phase=gait.phase;
+    else if(state==Clip::Stretch) phase=stretch;
+    else if(state==Clip::Meow) phase=voice->phase;
+    else if(state==Clip::Loading && clip!=state) phase=now*.001/duration(state);
+    else if(paw && state==swipe(paw->side)) phase=paw->phase;
+    out.phase=phase-std::floor(phase);
     out.state=state; out.hotX=pointer.x; out.hotY=pointer.y;
     out.grip=holding?Yarn::Grip{true,grip->point.x*scale,grip->point.z*scale*elevation,grip->weight}:Yarn::Grip{};
     out.away=std::hypot((root.x+reach*std::sin(root.yaw))*scale-pointer.x,(root.z+reach*std::cos(root.yaw))*scale*elevation-pointer.y);

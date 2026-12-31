@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "workshop.h"
 #include "audio.h"
 #include "canvas.h"
 #include "clips.h"
@@ -56,6 +57,19 @@ Point contain(Point p, const std::vector<Area>& areas, float margin) {
 
 } // namespace
 
+fs::path workshop::library() {
+    auto file=config();
+    return file.empty()?fs::path{}:file.parent_path()/"workshop";
+}
+
+const workshop::RigStyle* Settings::rigStyle() const {
+    return pack && pack->rig ? &*pack->rig : nullptr;
+}
+int Settings::baseCoat() const {
+    auto style=rigStyle();
+    return style?style->base:coat;
+}
+
 void Settings::load() {
     std::ifstream in(config());
     std::string pet;
@@ -64,14 +78,23 @@ void Settings::load() {
     auto c=std::find(std::begin(coats),std::end(coats),pet);
     if(c==std::end(coats) || n<50 || n>200 || m<0 || m>2) return;
     coat=int(c-std::begin(coats)); sound=s!=0; yarn=y!=0; scale=n; cursor=m;
+    std::string id;
+    if(!(in>>id)) pack.reset(); // Original five-line settings.
+    else {
+        uint32_t revision=0;
+        in>>revision;
+        if(pack && pack->id==id && pack->revision==revision) return;
+        try { pack=workshop::load(id); }
+        catch(const std::runtime_error&) { pack.reset(); }
+    }
 }
 
-void Settings::save() const {
+bool Settings::save() const {
     auto path=config();
-    if (path.empty()) return;
+    if (path.empty()) return false;
     std::error_code ec;
     fs::create_directories(path.parent_path(),ec);
-    if(ec) return;
+    if(ec) return false;
     auto temp=path;
 #ifdef _WIN32
     temp+="."+std::to_string(GetCurrentProcessId());
@@ -80,16 +103,18 @@ void Settings::save() const {
 #endif
     std::ofstream out(temp);
     out<<coats[coat]<<'\n'<<sound<<'\n'<<yarn<<'\n'<<scale<<'\n'<<cursor<<'\n';
+    if(pack) out<<pack->id<<' '<<pack->revision<<'\n';
     out.close();
     if(out) {
 #ifdef _WIN32
-        if(MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING)) return;
+        if(MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING)) return true;
 #else
         fs::rename(temp,path,ec);
-        if(!ec) return;
+        if(!ec) return true;
 #endif
     }
     fs::remove(temp,ec);
+    return false;
 }
 
 struct Engine::State {
@@ -122,9 +147,9 @@ struct Engine::State {
         audio->submit(std::move(file));
     }
     void sync(const Settings& s) {
-        if(!rig || (s.scale==scale && s.coat==coat && s.yarn==enabled)) return;
+        if(!rig || (s.scale==scale && s.baseCoat()==coat && s.yarn==enabled)) return;
         interrupt();
-        enabled=s.yarn; scale=s.scale; coat=s.coat;
+        enabled=s.yarn; scale=s.scale; coat=s.baseCoat();
         rig->layout(viewport.right-origin.x,viewport.bottom-origin.y,dpi,scale*.01,enabled,coat);
     }
     void read(Scene& s) {
@@ -297,10 +322,12 @@ int Engine::delay() const {
     if(scene.clip==0 || scene.clip==3 || scene.clip==5) return 33;
     return 16;
 }
-ClipInfo Engine::clipInfo(int clip) const {
+ClipInfo Engine::clipInfo(int clip) const { return clipInfo(clip,false); }
+ClipInfo Engine::clipInfo(int clip,bool bones) const {
     if(!state->rig || clip<0 || clip>=int(motion::Clip::Count)) throw std::invalid_argument("Invalid clip");
     const auto& data=motion::catalog[clip];
-    return {data.frames,float(data.duration)};
+    const int count=settings.pack && settings.pack->sprite() && !bones ? int(settings.pack->sequence(clip).size()) : data.frames;
+    return {count,float(data.duration)};
 }
 void Engine::sample(Bitmap& b,int clip,int direction,int frame,bool bones,int side) {
     if(!state->rig || clip<0 || clip>=int(motion::Clip::Count) || side<32 || side>2048) throw std::invalid_argument("Invalid preview");
@@ -308,17 +335,40 @@ void Engine::sample(Bitmap& b,int clip,int direction,int frame,bool bones,int si
     b.width=b.height=side;
     b.x=-side/2; b.y=-side*3/4;
     b.pixels.assign(size_t(side)*side*4,0);
+    if(settings.pack && settings.pack->sprite() && !bones) {
+        const int count=clipInfo(clip).frames;
+        settings.pack->draw(b,clip,(std::clamp(frame,0,count-1)+.5)/count,direction>=5 && direction<=7);
+        ++b.revision;
+        return;
+    }
+    const auto& info=motion::catalog[clip];
+    const double phase=double(frame)/(info.loop?info.frames:info.frames-1);
+    if(settings.pack && settings.pack->model) {
+        const auto& model=*settings.pack->model;
+        model.draw(b,model.actions[clip],phase,direction*3.141592653589793/4,bones);
+        ++b.revision;
+        return;
+    }
     auto& canvas=state->canvas;
     canvas.begin(b);
-    canvas.preview(state->coat,clip,direction,frame,bones,side);
+    canvas.preview(state->coat,clip,direction*3.141592653589793/4,phase,bones,side,settings.rigStyle());
     canvas.end();
     ++b.revision;
 }
 void Engine::paint(Bitmap& bitmap,bool yarn) const {
     if(!state->rig) return;
+    if(!yarn && settings.pack && !settings.pack->rig) {
+        const auto& pose=state->rig->animal().output();
+        if(auto model=settings.pack->model) {
+            model->draw(bitmap,model->actions[int(pose.state)],pose.phase,pose.pet.yaw);
+            return;
+        }
+        settings.pack->draw(bitmap,int(pose.state),pose.phase,std::sin(pose.pet.yaw)<0);
+        return;
+    }
     auto& canvas=state->canvas;
     canvas.begin(bitmap);
-    canvas.draw(*state->rig,yarn,-bitmap.x,-bitmap.y,scene.flash);
+    canvas.draw(*state->rig,yarn,-bitmap.x,-bitmap.y,scene.flash,settings.rigStyle());
     canvas.end();
 }
 } // namespace cat

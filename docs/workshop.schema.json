@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cat Cursor 本地宠物作品包",
+  "type": "object",
+  "required": ["version", "type", "id", "name"],
+  "properties": {
+    "version": { "const": 1 },
+    "type": { "enum": ["model", "rig", "sprite"] },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+      "not": { "pattern": "^(con|prn|aux|nul|com[0-9]|lpt[0-9])$" }
+    },
+    "name": { "$ref": "#/$defs/label" },
+    "author": { "$ref": "#/$defs/label" }
+  },
+  "oneOf": [
+    {
+      "title": "模型作品",
+      "properties": {
+        "type": { "const": "model" },
+        "file": { "enum": ["model.glb", "model.gltf"], "default": "model.glb" },
+        "cell": false, "size": false, "mirror": false, "clips": false, "rig": false
+      }
+    },
+    {
+      "title": "骨骼作品",
+      "required": ["rig"],
+      "properties": {
+        "type": { "const": "rig" }, "file": false,
+        "cell": false, "size": false, "mirror": false, "clips": false,
+        "rig": {
+          "type": "object",
+          "required": ["base"],
+          "additionalProperties": false,
+          "properties": {
+            "base": { "enum": ["black", "orange", "dog", "pug", "dachshund", "hamster", "rabbit"] },
+            "fur": { "$ref": "#/$defs/color" },
+            "rim": { "$ref": "#/$defs/color" },
+            "accent": { "$ref": "#/$defs/color" },
+            "eyes": { "$ref": "#/$defs/color" },
+            "head": { "type": "number", "minimum": 0.85, "maximum": 1.15 },
+            "body": { "type": "number", "minimum": 0.85, "maximum": 1.15 },
+            "paws": { "type": "number", "minimum": 0.8, "maximum": 1.25 },
+            "tailLength": { "type": "number", "minimum": 0.5, "maximum": 1.15 },
+            "tailWidth": { "type": "number", "minimum": 0.6, "maximum": 1.6 },
+            "animations": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/action" },
+              "additionalProperties": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "enum": ["headYaw", "headPitch", "headRoll", "leftEar", "rightEar", "tailLift", "tailSide", "tailCurl"]
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "description": "等间隔角度偏移，首尾均须为 0",
+                  "minItems": 3,
+                  "maxItems": 64,
+                  "prefixItems": [{ "const": 0 }],
+                  "items": { "type": "number", "minimum": -30, "maximum": 30 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "帧图作品",
+      "required": ["cell", "clips"],
+      "properties": {
+        "type": { "const": "sprite" }, "file": false,
+        "rig": false,
+        "cell": { "type": "integer", "minimum": 8, "maximum": 512 },
+        "size": { "type": "integer", "minimum": 32, "maximum": 144, "default": 96 },
+        "mirror": { "type": "boolean", "default": true },
+        "clips": {
+          "type": "object",
+          "required": ["idle"],
+          "propertyNames": { "$ref": "#/$defs/action" },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "color": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" },
+    "action": {
+      "enum": [
+        "idle", "walk", "run", "sit", "loading", "lieDown", "sleep", "wake",
+        "pawLeft", "pawRight", "pawBoth", "spinFall", "purr360", "stretch", "meow", "roll"
+      ]
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001F]+$",
+      "description": "UTF-8 编码后最多 128 字节"
+    }
+  }
+}
